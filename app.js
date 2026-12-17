@@ -1,0 +1,1217 @@
+/* Suivi des projets — ASSDCA
+   Application web : données dans un dossier SharePoint (Microsoft Graph) ou, sans configuration,
+   en mode démonstration dans le navigateur. */
+(function () {
+'use strict';
+
+const CFG = window.APP_CONFIG || {};
+const DEMO = !CFG.clientId;
+const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
+const LOCK_MIN = 10;
+
+/* ---------- Référentiels ---------- */
+const POLES = {
+  'Solidaires': ['#0F766E', '#E0F2F1', '#5EEAD4'],
+  'Sécurité civile': ['#B42318', '#FDECEA', '#FCA5A5'],
+  'Cadets': ['#B54708', '#FEF0E1', '#FDBA74'],
+  'Communication': ['#6D28D9', '#F1EBFE', '#C4B5FD'],
+  'Direction': ['#1C1C68', '#E8E8F3', '#C7C9F5']
+};
+const METEO = {
+  ok: ['En bonne voie', '#067647', '#E3F4EA', 'sun'],
+  watch: ['À surveiller', '#93370D', '#FEF3DC', 'cloud'],
+  late: ['En retard', '#B42318', '#FDECEA', 'storm']
+};
+const STATUTS = { afaire: 'À faire', encours: 'En cours', attente: 'En attente', termine: 'Terminé' };
+const PSTATUT = { actif: 'En cours', suspendu: 'Suspendu', termine: 'Terminé' };
+const PERS_STATUTS = ['Administrateur', 'Salarié', 'Service civique', 'Bénévole', 'Partenaire externe'];
+const FIN_STATUTS = { adeposer: 'À déposer', depose: 'Déposé', accorde: 'Accordé', verse: 'Versé', refuse: 'Refusé' };
+const DOC_DOSSIERS = ['Réunions', 'Livrables', 'Conventions', 'Divers'];
+const MODELES = {
+  'Ouverture d\'une structure': ['Conventions et cadrage', 'Financements', 'Équipe et bénévoles', 'Aménagement et équipement', 'Outils numériques', 'Nom et communication', 'Ouverture'],
+  'Événement / DPS': ['Cadrage et convention', 'Moyens humains', 'Moyens matériels', 'Logistique', 'Communication', 'Bilan et RETEX'],
+  'Projet numérique': ['Cahier des charges', 'Conception', 'Développement', 'Tests', 'Déploiement', 'Formation des utilisateurs'],
+  'Projet vierge': []
+};
+const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const MOIS_L = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+
+const ICON = {
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  check: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+  cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h6"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+  cloud: '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  storm: '<path d="M19 16.9A5 5 0 0 0 18 7h-1.26a8 8 0 1 0-11.62 9"/><path d="M13 11l-4 6h6l-4 6"/>',
+  folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  layers: '<path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5M2 12l10 5 10-5"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/>',
+  print: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+  refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/>'
+};
+const ic = (n, s = 18, c = 'currentColor') => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
+
+/* ---------- Utilitaires ---------- */
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+const pad = n => String(n).padStart(2, '0');
+const isoDay = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => isoDay(new Date());
+const parseD = s => { if (!s) return null; const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const fmtD = s => { const d = parseD(s); return d ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}` : ''; };
+const fmtDs = s => { const d = parseD(s); return d ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}` : ''; };
+const fmtLong = s => { const d = parseD(s); return d ? `${JOURS[d.getDay()]} ${d.getDate() === 1 ? '1er' : d.getDate()} ${MOIS_L[d.getMonth()]} ${d.getFullYear()}` : ''; };
+const days = (a, b) => Math.round((parseD(b) - parseD(a)) / 864e5);
+const addDays = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); return isoDay(d); };
+const eur = n => (Number(n) || 0).toLocaleString('fr-FR', { maximumFractionDigits: 0 }) + ' €';
+const initials = n => String(n || '?').split(/[\s-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+const slug = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\s-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+const clone = o => JSON.parse(JSON.stringify(o));
+const byDate = k => (a, b) => (a[k] || '9999').localeCompare(b[k] || '9999');
+
+function toast(msg, err) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = 'on' + (err ? ' err' : '');
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.className = ''; }, err ? 5000 : 2600);
+}
+
+/* ---------- Stockage : mode démonstration ---------- */
+const DemoStore = {
+  label: 'Mode démonstration',
+  sub: 'données dans ce navigateur',
+  KEY: 'assdca_projets_demo',
+  db() { try { return JSON.parse(localStorage.getItem(this.KEY)) || { projets: {}, annuaire: null, docs: {} }; } catch (e) { return { projets: {}, annuaire: null, docs: {} }; } },
+  put(db) { localStorage.setItem(this.KEY, JSON.stringify(db)); },
+  async init() { return { nom: 'Utilisateur démo', email: 'demo@assdca.local' }; },
+  async listProjects() { const db = this.db(); return Object.entries(db.projets).map(([key, v]) => ({ key, data: v.data, etag: v.etag })); },
+  async getProject(key) { const v = this.db().projets[key]; return v ? { key, data: v.data, etag: v.etag } : null; },
+  async saveProject(key, data, etag) {
+    const db = this.db(); const cur = db.projets[key];
+    if (cur && etag && cur.etag !== etag) throw { code: 412 };
+    const ne = 'e' + uid(); db.projets[key] = { data, etag: ne }; this.put(db); return ne;
+  },
+  async createProject(data) { const key = 'p' + uid(); const etag = await this.saveProject(key, data, null); return { key, etag }; },
+  async getAnnuaire() { const db = this.db(); return db.annuaire ? clone(db.annuaire) : { data: null, etag: null }; },
+  async saveAnnuaire(data, etag) {
+    const db = this.db(); if (db.annuaire && etag && db.annuaire.etag !== etag) throw { code: 412 };
+    const ne = 'a' + uid(); db.annuaire = { data, etag: ne }; this.put(db); return ne;
+  },
+  async listDocs(key) { return (this.db().docs[key] || []).map(d => Object.assign({ webUrl: '' }, d)); },
+  async uploadDoc(key, sub, file) {
+    const db = this.db(); (db.docs[key] = db.docs[key] || []).push({ name: file.name, dossier: sub, size: file.size, date: new Date().toISOString() }); this.put(db);
+  }
+};
+
+/* ---------- Stockage : SharePoint via Microsoft Graph ---------- */
+const G = 'https://graph.microsoft.com/v1.0';
+const GraphStore = {
+  label: 'SharePoint',
+  sub: 'enregistré',
+  app: null, account: null, driveId: null, rootId: null, projetsId: null,
+  async token() {
+    const req = { scopes: SCOPES, account: this.account };
+    try { return (await this.app.acquireTokenSilent(req)).accessToken; }
+    catch (e) { await this.app.acquireTokenRedirect(req); throw e; }
+  },
+  async gf(path, opt = {}) {
+    const tok = await this.token();
+    const headers = Object.assign({ Authorization: 'Bearer ' + tok }, opt.headers || {});
+    const r = await fetch(path.startsWith('http') ? path : G + path, { method: opt.method || 'GET', headers, body: opt.body });
+    if (r.status === 404 && opt.nullOn404) return null;
+    if (!r.ok) {
+      let msg = ''; try { msg = (await r.json()).error.message; } catch (e) { /* vide */ }
+      throw { code: r.status, msg };
+    }
+    if (opt.raw) return r;
+    if (r.status === 204) return null;
+    return r.json();
+  },
+  async init() {
+    this.app = new msal.PublicClientApplication({
+      auth: { clientId: CFG.clientId, authority: 'https://login.microsoftonline.com/' + (CFG.tenantId || 'organizations'), redirectUri: location.origin + location.pathname },
+      cache: { cacheLocation: 'localStorage' }
+    });
+    await this.app.initialize();
+    const res = await this.app.handleRedirectPromise();
+    this.account = (res && res.account) || this.app.getAllAccounts()[0] || null;
+    if (!this.account) return null;
+    this.app.setActiveAccount(this.account);
+    const me = await this.gf('/me?$select=displayName,mail,userPrincipalName');
+    await this.resolveFolder();
+    return { nom: me.displayName, email: (me.mail || me.userPrincipalName || '').toLowerCase() };
+  },
+  login() { return this.app.loginRedirect({ scopes: SCOPES }); },
+  logout() { return this.app.logoutRedirect({ account: this.account }); },
+  enc(p) { return p.split('/').map(encodeURIComponent).join('/'); },
+  async resolveFolder() {
+    const url = (CFG.dossierUrl || '').trim();
+    if (!url) throw { code: 'config', msg: 'L\'adresse du dossier SharePoint (dossierUrl) n\'est pas renseignée dans config.js.' };
+    const cacheKey = 'assdca_dossier_' + url;
+    const cached = localStorage.getItem(cacheKey);
+    let item = null;
+    if (cached) { const c = JSON.parse(cached); this.driveId = c.d; this.rootId = c.r; }
+    else {
+      const u = new URL(url);
+      let path = u.searchParams.get('id') || (u.pathname.startsWith('/:') ? '' : decodeURIComponent(u.pathname));
+      if (path) {
+        const segs = path.split('/').filter(Boolean);
+        const sitePath = '/' + segs.slice(0, 2).join('/');
+        const site = await this.gf(`/sites/${u.host}:${this.enc(sitePath)}`);
+        const drives = (await this.gf(`/sites/${site.id}/drives`)).value;
+        const drive = drives.map(d => ({ d, p: decodeURIComponent(new URL(d.webUrl).pathname) })).filter(x => path === x.p || path.startsWith(x.p + '/')).sort((a, b) => b.p.length - a.p.length)[0];
+        if (!drive) throw { code: 'config', msg: 'Bibliothèque SharePoint introuvable pour cette adresse.' };
+        const rel = path.slice(drive.p.length);
+        item = rel ? await this.gf(`/drives/${drive.d.id}/root:${this.enc(rel)}`) : await this.gf(`/drives/${drive.d.id}/root`);
+        this.driveId = drive.d.id;
+      } else {
+        const b64 = btoa(unescape(encodeURIComponent(url))).replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-');
+        item = await this.gf(`/shares/u!${b64}/driveItem`);
+        this.driveId = item.parentReference.driveId;
+      }
+      this.rootId = item.id;
+      localStorage.setItem(cacheKey, JSON.stringify({ d: this.driveId, r: this.rootId }));
+    }
+    this.projetsId = (await this.ensureFolder(this.rootId, 'Projets')).id;
+  },
+  async ensureFolder(parentId, name) {
+    const ex = await this.gf(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}`, { nullOn404: true });
+    if (ex) return ex;
+    try {
+      return await this.gf(`/drives/${this.driveId}/items/${parentId}/children`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' })
+      });
+    } catch (e) { if (e.code === 409) return this.gf(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}`); throw e; }
+  },
+  async readJson(parentId, name) {
+    const meta = await this.gf(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}?$select=id,eTag,@microsoft.graph.downloadUrl`, { nullOn404: true });
+    if (!meta) return null;
+    const r = await fetch(meta['@microsoft.graph.downloadUrl'], { cache: 'no-store' });
+    return { data: await r.json(), etag: meta.eTag };
+  },
+  async writeJson(parentId, name, data, etag) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (etag) headers['If-Match'] = etag;
+    const it = await this.gf(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}:/content`, { method: 'PUT', headers, body: JSON.stringify(data, null, 1) });
+    return it.eTag;
+  },
+  async listProjects() {
+    const kids = (await this.gf(`/drives/${this.driveId}/items/${this.projetsId}/children?$select=id,name,folder&$top=999`)).value.filter(k => k.folder);
+    const out = await Promise.all(kids.map(async k => { try { const j = await this.readJson(k.id, 'projet.json'); return j ? { key: k.id, data: j.data, etag: j.etag } : null; } catch (e) { return null; } }));
+    return out.filter(Boolean);
+  },
+  async getProject(key) { const j = await this.readJson(key, 'projet.json'); return j ? { key, data: j.data, etag: j.etag } : null; },
+  saveProject(key, data, etag) { return this.writeJson(key, 'projet.json', data, etag); },
+  async createProject(data) {
+    const f = await this.ensureFolder(this.projetsId, `${data.ref} ${slug(data.nom)}`.trim());
+    const docs = await this.ensureFolder(f.id, 'Documents');
+    await Promise.all(DOC_DOSSIERS.map(n => this.ensureFolder(docs.id, n)));
+    const etag = await this.writeJson(f.id, 'projet.json', data, null);
+    return { key: f.id, etag };
+  },
+  async getAnnuaire() { return (await this.readJson(this.rootId, 'annuaire.json')) || { data: null, etag: null }; },
+  saveAnnuaire(data, etag) { return this.writeJson(this.rootId, 'annuaire.json', data, etag); },
+  async listDocs(key) {
+    const docs = await this.gf(`/drives/${this.driveId}/items/${key}:/Documents:/children?$top=500`, { nullOn404: true });
+    if (!docs) return [];
+    const out = [];
+    await Promise.all(docs.value.map(async it => {
+      if (it.folder) {
+        const sub = await this.gf(`/drives/${this.driveId}/items/${it.id}/children?$top=500`);
+        sub.value.filter(s => !s.folder).forEach(s => out.push({ name: s.name, dossier: it.name, size: s.size, date: s.lastModifiedDateTime, webUrl: s.webUrl }));
+      } else out.push({ name: it.name, dossier: '', size: it.size, date: it.lastModifiedDateTime, webUrl: it.webUrl });
+    }));
+    return out;
+  },
+  async uploadDoc(key, sub, file) {
+    const p = this.enc(`Documents/${sub}/${file.name}`);
+    if (file.size < 4e6) {
+      await this.gf(`/drives/${this.driveId}/items/${key}:/${p}:/content?@microsoft.graph.conflictBehavior=rename`, { method: 'PUT', body: file });
+      return;
+    }
+    const s = await this.gf(`/drives/${this.driveId}/items/${key}:/${p}:/createUploadSession`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'rename' } })
+    });
+    const CH = 327680 * 16;
+    for (let i = 0; i < file.size; i += CH) {
+      const end = Math.min(i + CH, file.size);
+      const r = await fetch(s.uploadUrl, { method: 'PUT', headers: { 'Content-Range': `bytes ${i}-${end - 1}/${file.size}` }, body: file.slice(i, end) });
+      if (!r.ok && r.status !== 202) throw { code: r.status, msg: 'Envoi interrompu' };
+    }
+  }
+};
+
+const store = DEMO ? DemoStore : GraphStore;
+
+/* ---------- État ---------- */
+const S = {
+  user: null, meId: null, projects: new Map(), ann: { personnes: [], reglages: {} }, annEtag: null,
+  route: { name: 'home' }, filt: { pole: '', tProj: '', tResp: '', tEch: '' }, docs: {}, lastRoute: '', loaded: false
+};
+
+const persons = () => S.ann.personnes || [];
+const person = id => persons().find(p => p.id === id);
+const pname = id => { const p = person(id); return p ? p.nom : ''; };
+const activeProjects = () => [...S.projects.values()].filter(p => (p.data.statut || 'actif') === 'actif').sort((a, b) => a.data.nom.localeCompare(b.data.nom, 'fr'));
+const allProjects = () => [...S.projects.values()].sort((a, b) => a.data.nom.localeCompare(b.data.nom, 'fr'));
+const tasksOf = d => d.taches || [];
+const progress = d => { const t = tasksOf(d); const done = t.filter(x => x.statut === 'termine').length; return { done, total: t.length, pct: t.length ? Math.round(done * 100 / t.length) : 0 }; };
+const isLate = t => t.statut !== 'termine' && t.echeance && t.echeance < today();
+const lockedByOther = d => d.verrou && d.verrou.email !== S.user.email && new Date(d.verrou.jusqua) > new Date();
+const canEdit = p => !lockedByOther(p.data);
+function allTasks(filter) {
+  const out = [];
+  activeProjects().forEach(p => tasksOf(p.data).forEach(t => { if (!filter || filter(t, p)) out.push({ t, p }); }));
+  return out;
+}
+function nextDeadline(d) {
+  const c = tasksOf(d).filter(t => t.statut !== 'termine' && t.echeance).sort(byDate('echeance'))[0];
+  return c ? { date: c.echeance, label: c.titre } : null;
+}
+function countdown(d) {
+  if (!d.cible) return null;
+  const n = days(today(), d.cible);
+  return n >= 0 ? `J-${n}` : `J+${-n}`;
+}
+
+/* ---------- Chargement et enregistrement ---------- */
+async function loadAll() {
+  const [list, ann] = await Promise.all([store.listProjects(), store.getAnnuaire()]);
+  S.projects = new Map(list.map(p => [p.key, p]));
+  S.ann = ann.data || { personnes: [], reglages: {} };
+  S.ann.personnes = S.ann.personnes || []; S.ann.reglages = S.ann.reglages || {};
+  S.annEtag = ann.etag;
+  let me = persons().find(p => (p.email || '').toLowerCase() === S.user.email);
+  if (!me) {
+    await mutateAnn(a => { a.personnes.push({ id: uid(), nom: S.user.nom, email: S.user.email, statut: '', fonction: '' }); });
+    me = persons().find(p => (p.email || '').toLowerCase() === S.user.email);
+  }
+  S.meId = me && me.id;
+  S.loaded = true;
+}
+
+async function mutateAnn(fn) {
+  for (let i = 0; i < 4; i++) {
+    if (i > 0) { const a = await store.getAnnuaire(); S.ann = a.data || { personnes: [], reglages: {} }; S.annEtag = a.etag; }
+    const d = clone(S.ann); d.personnes = d.personnes || []; d.reglages = d.reglages || {};
+    fn(d);
+    try { S.annEtag = await store.saveAnnuaire(d, S.annEtag); S.ann = d; return; }
+    catch (e) { if (e.code !== 412) throw e; }
+  }
+  throw { code: 412, msg: 'L\'annuaire a été modifié par quelqu\'un d\'autre. Réessayez.' };
+}
+
+async function mutateProject(key, fn, action, opts = {}) {
+  for (let i = 0; i < 4; i++) {
+    let cur = S.projects.get(key);
+    if (i > 0) { cur = await store.getProject(key); S.projects.set(key, cur); }
+    if (lockedByOther(cur.data) && !opts.force) { render(); throw { code: 'lock', msg: `${cur.data.verrou.nom} modifie ce projet. Réessayez dans quelques minutes.` }; }
+    const d = clone(cur.data);
+    fn(d);
+    if (opts.release) d.verrou = null;
+    else d.verrou = { nom: S.user.nom, email: S.user.email, jusqua: new Date(Date.now() + LOCK_MIN * 60000).toISOString() };
+    if (action) {
+      d.historique = d.historique || [];
+      d.historique.unshift({ q: new Date().toISOString(), par: S.user.nom, action });
+      d.historique = d.historique.slice(0, 200);
+      d.majLe = new Date().toISOString(); d.majPar = S.user.nom;
+    }
+    try { const etag = await store.saveProject(key, d, cur.etag); S.projects.set(key, { key, data: d, etag }); return d; }
+    catch (e) { if (e.code !== 412) throw e; }
+  }
+  throw { code: 412, msg: 'Le projet a été modifié en même temps par quelqu\'un d\'autre. Réessayez.' };
+}
+
+async function act(fn, okMsg) {
+  try { await fn(); if (okMsg) toast(okMsg); }
+  catch (e) {
+    console.error(e);
+    const m = e && (e.code === 403 ? 'Vous n\'avez pas le droit de modifier ce dossier SharePoint.' : e.msg) || 'Une erreur est survenue.';
+    toast(m, true);
+  }
+  render();
+}
+
+async function releaseLock(key) {
+  const p = S.projects.get(key);
+  if (p && p.data.verrou && p.data.verrou.email === S.user.email) {
+    try { await mutateProject(key, () => {}, null, { release: true }); } catch (e) { /* sans effet */ }
+  }
+}
+
+async function refreshProject(key) {
+  try {
+    const p = await store.getProject(key);
+    if (p && (!S.projects.get(key) || S.projects.get(key).etag !== p.etag)) { S.projects.set(key, p); render(); }
+  } catch (e) { /* hors ligne */ }
+}
+
+/* ---------- Routage ---------- */
+function parseRoute() {
+  const h = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  const r = { name: h[0] || 'home' };
+  if (r.name === 'projet') { r.key = h[1]; r.tab = h[2] || 'bord'; r.sub = h[3]; }
+  return r;
+}
+window.addEventListener('hashchange', () => {
+  const prev = S.route;
+  S.route = parseRoute();
+  if (prev.name === 'projet' && (S.route.name !== 'projet' || S.route.key !== prev.key)) releaseLock(prev.key);
+  if (S.route.name === 'projet') refreshProject(S.route.key);
+  render(); window.scrollTo(0, 0);
+});
+const go = h => { location.hash = h; };
+
+/* ---------- Composants ---------- */
+const poleChip = p => { const c = POLES[p] || POLES.Direction; return p ? `<span class="chip" style="background:${c[1]};color:${c[0]}"><span class="dot" style="width:7px;height:7px;border-radius:50%;background:${c[0]}"></span>${esc(p)}</span>` : ''; };
+const meteoChip = m => { const x = METEO[m || 'ok']; return `<span class="chip" style="background:${x[2]};color:${x[1]}">${ic(x[3], 14)}${x[0]}</span>`; };
+const av = (id, s = 28, bg = '#1C1C68', fg = '#fff') => { const n = typeof id === 'string' && person(id) ? person(id).nom : id; return `<span class="av" style="width:${s}px;height:${s}px;background:${bg};color:${fg};font-size:${Math.round(s * .38)}px" title="${esc(n)}">${esc(initials(n))}</span>`; };
+const bar = (pct, col = '#1C1C68') => `<div class="bar"><i style="width:${pct}%;background:${col}"></i></div>`;
+const kpi = (icn, val, lab, col = '#1C1C68', bg = '#E8E8F3', pct = null) => `<div class="kpi"><span class="ic" style="background:${bg};color:${col}">${ic(icn, 20)}</span><div><b style="color:${col}">${val}</b><span>${lab}</span></div>${pct !== null ? bar(pct, col) : ''}</div>`;
+const dateBox = (s, red) => { const d = parseD(s); return d ? `<span class="date${red ? ' red' : ''}">${pad(d.getDate())}<small>${MOIS[d.getMonth()].toUpperCase()}</small></span>` : '<span class="date">—</span>'; };
+const empty = t => `<div class="empty">${t}</div>`;
+const opts = (list, sel) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(sel) ? ' selected' : ''}>${esc(l)}</option>`).join('');
+const personOpts = (sel, blank = 'Non attribué') => opts([['', blank], ...persons().slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr')).map(p => [p.id, p.nom])], sel);
+
+/* ---------- Fenêtres de saisie ---------- */
+function openForm({ title, fields, values = {}, submit = 'Enregistrer', onSubmit, onDelete, after }) {
+  const root = document.getElementById('modal-root');
+  const f = fields.map(x => {
+    const v = values[x.n] != null ? values[x.n] : (x.def != null ? x.def : '');
+    const cls = x.full ? ' class="full"' : '';
+    const req = x.req ? ' required' : '';
+    if (x.t === 'textarea') return `<label${cls}>${esc(x.l)}<textarea name="${x.n}" rows="${x.rows || 3}" placeholder="${esc(x.ph || '')}"${req}>${esc(v)}</textarea></label>`;
+    if (x.t === 'select') return `<label${cls}>${esc(x.l)}<select name="${x.n}"${req}>${x.html || opts(x.o, v)}</select></label>`;
+    if (x.t === 'multi') return `<label${cls}>${esc(x.l)}<select name="${x.n}" multiple>${x.o.map(([a, b]) => `<option value="${esc(a)}"${(v || []).includes(a) ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select><small class="muted" style="font-weight:400">Ctrl (ou Cmd) + clic pour en choisir plusieurs.</small></label>`;
+    if (x.t === 'checkbox') return `<label class="cb${x.full ? ' full' : ''}"><input type="checkbox" name="${x.n}" class="check"${v ? ' checked' : ''}>${esc(x.l)}</label>`;
+    if (x.t === 'file') return `<label${cls}>${esc(x.l)}<input type="file" name="${x.n}"${x.multiple ? ' multiple' : ''}${req}></label>`;
+    return `<label${cls}>${esc(x.l)}<input type="${x.t || 'text'}" name="${x.n}" value="${esc(v)}" placeholder="${esc(x.ph || '')}"${x.step ? ` step="${x.step}"` : ''}${req}></label>`;
+  }).join('');
+  root.innerHTML = `<div class="ovl" data-close="1"><form class="dlg" novalidate><h2>${esc(title)}</h2><div class="form">${f}</div>
+    <div class="acts">${onDelete ? '<button type="button" class="btn d" data-del>Supprimer</button>' : ''}<div><button type="button" class="btn" data-cancel>Annuler</button><button type="submit" class="btn p">${esc(submit)}</button></div></div></form></div>`;
+  const form = root.querySelector('form');
+  const close = () => { root.innerHTML = ''; };
+  root.querySelector('.ovl').addEventListener('mousedown', e => { if (e.target.dataset.close) close(); });
+  root.querySelector('[data-cancel]').onclick = close;
+  if (onDelete) root.querySelector('[data-del]').onclick = async () => { if (confirm('Confirmer la suppression ?')) { close(); await onDelete(); } };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const vals = {};
+    for (const x of fields) {
+      const el = form.elements[x.n];
+      if (x.t === 'checkbox') vals[x.n] = el.checked;
+      else if (x.t === 'multi') vals[x.n] = [...el.selectedOptions].map(o => o.value);
+      else if (x.t === 'file') vals[x.n] = [...el.files];
+      else if (x.t === 'number') vals[x.n] = el.value === '' ? '' : Number(el.value);
+      else vals[x.n] = el.value.trim();
+      if (x.req && (vals[x.n] === '' || (Array.isArray(vals[x.n]) && !vals[x.n].length))) { el.focus(); toast(`« ${x.l} » est obligatoire.`, true); return; }
+    }
+    form.querySelector('button[type=submit]').disabled = true;
+    close();
+    await onSubmit(vals);
+  };
+  setTimeout(() => { const first = form.querySelector('input,textarea,select'); if (first && window.innerWidth > 860 && !form.contains(document.activeElement)) first.focus(); }, 30);
+  if (after) after(form);
+}
+
+/* ---------- Formulaires métier ---------- */
+function taskForm(key, task, preset = {}) {
+  const global = !key;
+  const projs = activeProjects();
+  if (!projs.length) { toast('Créez d\'abord un projet.', true); return; }
+  const pk = key || preset.key || (S.route.key && S.projects.has(S.route.key) ? S.route.key : projs[0].key);
+  const lotOpts = k => opts([['', 'Sans lot'], ...((S.projects.get(k).data.lots) || []).map(l => [l.id, l.nom])], task ? task.lotId : preset.lotId);
+  const fields = [
+    { n: 'titre', l: 'Tâche', req: true, full: true },
+    ...(global ? [{ n: 'key', l: 'Projet', t: 'select', o: projs.map(p => [p.key, p.data.nom]), full: true }] : []),
+    { n: 'lotId', l: 'Lot', t: 'select', html: lotOpts(pk) },
+    { n: 'echeance', l: 'Échéance', t: 'date' },
+    { n: 'respId', l: 'Responsable', t: 'select', html: personOpts(task ? task.respId : (preset.respId != null ? preset.respId : S.meId)) },
+    { n: 'statut', l: 'Statut', t: 'select', o: Object.entries(STATUTS) },
+    { n: 'bloque', l: 'Bloquée par (facultatif)', full: true, ph: 'un partenaire, un fournisseur…' },
+    { n: 'note', l: 'Note', t: 'textarea', full: true, rows: 2 }
+  ];
+  openForm({
+    title: task ? 'Modifier la tâche' : 'Nouvelle tâche', fields,
+    values: task ? task : { key: pk, statut: 'afaire', echeance: preset.echeance || '' },
+    submit: task ? 'Enregistrer' : 'Ajouter la tâche',
+    after: form => { if (global) form.elements.key.onchange = () => { form.elements.lotId.innerHTML = lotOpts(form.elements.key.value); }; },
+    onSubmit: v => act(() => mutateProject(global ? v.key : pk, d => {
+      d.taches = d.taches || [];
+      if (task) { const t = d.taches.find(x => x.id === task.id); Object.assign(t, v); delete t.key; if (v.statut === 'termine' && !t.termineLe) t.termineLe = today(); if (v.statut !== 'termine') t.termineLe = ''; }
+      else d.taches.push({ id: uid(), titre: v.titre, lotId: v.lotId, echeance: v.echeance, respId: v.respId, statut: v.statut, bloque: v.bloque, note: v.note, creeLe: today(), termineLe: v.statut === 'termine' ? today() : '' });
+    }, task ? `a modifié la tâche « ${v.titre} »` : `a ajouté la tâche « ${v.titre} »`), task ? 'Tâche enregistrée' : 'Tâche ajoutée'),
+    onDelete: task ? () => act(() => mutateProject(pk, d => { d.taches = d.taches.filter(x => x.id !== task.id); }, `a supprimé la tâche « ${task.titre} »`), 'Tâche supprimée') : null
+  });
+}
+
+function toggleTask(key, tid, done) {
+  act(() => mutateProject(key, d => { const t = d.taches.find(x => x.id === tid); t.statut = done ? 'termine' : 'afaire'; t.termineLe = done ? today() : ''; }, done ? 'a terminé une tâche' : 'a rouvert une tâche'));
+}
+
+function projectFields(d) {
+  return [
+    { n: 'nom', l: 'Nom du projet', req: true, full: true },
+    { n: 'description', l: 'Description courte', t: 'textarea', full: true, rows: 2 },
+    { n: 'pole', l: 'Pôle', t: 'select', o: Object.keys(POLES).map(p => [p, p]) },
+    { n: 'piloteId', l: 'Pilote', t: 'select', html: personOpts(d.piloteId, 'À désigner') },
+    { n: 'axe', l: 'Axe CAP 2031', ph: 'Facultatif' },
+    { n: 'debut', l: 'Date de début', t: 'date' },
+    { n: 'cible', l: 'Date cible', t: 'date' },
+    { n: 'libelleCible', l: 'Libellé du compte à rebours', ph: 'avant l\'ouverture' },
+    { n: 'financementsVises', l: 'Financements visés (€)', t: 'number' },
+    { n: 'budgetDepenses', l: 'Budget de dépenses prévu (€)', t: 'number' },
+    { n: 'inclureCA', l: 'Inclure dans la synthèse CA', t: 'checkbox', full: true }
+  ];
+}
+
+function editProject(key) {
+  const p = S.projects.get(key);
+  openForm({
+    title: 'Modifier le projet',
+    fields: [...projectFields(p.data), { n: 'statut', l: 'Statut du projet', t: 'select', o: Object.entries(PSTATUT), full: true }],
+    values: Object.assign({ statut: 'actif' }, p.data),
+    onSubmit: v => act(() => mutateProject(key, d => Object.assign(d, v), 'a modifié les informations du projet'), 'Projet enregistré')
+  });
+}
+
+function lotForm(key, lot) {
+  const d = S.projects.get(key).data;
+  openForm({
+    title: lot ? 'Modifier le lot' : 'Nouveau lot',
+    fields: [{ n: 'nom', l: 'Nom du lot', req: true, full: true }, { n: 'debut', l: 'Début', t: 'date' }, { n: 'fin', l: 'Fin', t: 'date' }],
+    values: lot || { debut: d.debut || today(), fin: d.cible || '' },
+    onSubmit: v => act(() => mutateProject(key, x => {
+      x.lots = x.lots || [];
+      if (lot) Object.assign(x.lots.find(l => l.id === lot.id), v); else x.lots.push(Object.assign({ id: uid() }, v));
+    }, lot ? `a modifié le lot « ${v.nom} »` : `a ajouté le lot « ${v.nom} »`)),
+    onDelete: lot ? () => act(() => mutateProject(key, x => {
+      x.lots = x.lots.filter(l => l.id !== lot.id); (x.taches || []).forEach(t => { if (t.lotId === lot.id) t.lotId = ''; });
+    }, `a supprimé le lot « ${lot.nom} »`)) : null
+  });
+}
+
+function jalonForm(key, j) {
+  openForm({
+    title: j ? 'Modifier le jalon' : 'Nouveau jalon',
+    fields: [{ n: 'nom', l: 'Jalon', req: true, full: true }, { n: 'date', l: 'Date', t: 'date', req: true }],
+    values: j || {},
+    onSubmit: v => act(() => mutateProject(key, x => { x.jalons = x.jalons || []; if (j) Object.assign(x.jalons.find(y => y.id === j.id), v); else x.jalons.push(Object.assign({ id: uid() }, v)); }, `a enregistré le jalon « ${v.nom} »`)),
+    onDelete: j ? () => act(() => mutateProject(key, x => { x.jalons = x.jalons.filter(y => y.id !== j.id); }, `a supprimé le jalon « ${j.nom} »`)) : null
+  });
+}
+
+function reunionForm(key, r) {
+  openForm({
+    title: r ? 'Modifier la réunion' : 'Nouvelle réunion',
+    fields: [
+      { n: 'type', l: 'Type', t: 'select', o: ['Réunion d\'équipe', 'Comité de pilotage', 'Réunion de lancement', 'Réunion avec un partenaire', 'Point d\'étape', 'Autre'].map(x => [x, x]) },
+      { n: 'titre', l: 'Titre (facultatif)' },
+      { n: 'date', l: 'Date', t: 'date', req: true },
+      { n: 'heure', l: 'Heure', t: 'time' },
+      { n: 'lieu', l: 'Lieu ou lien de visio', full: true },
+      { n: 'participants', l: 'Participants (annuaire)', t: 'multi', full: true, o: persons().map(p => [p.id, p.nom]) },
+      { n: 'invites', l: 'Autres participants', full: true, ph: 'ADRESS, CRAR, CC Falaises du Talou…' },
+      { n: 'odj', l: 'Ordre du jour (un point par ligne)', t: 'textarea', full: true, rows: 4 }
+    ],
+    values: r ? Object.assign({}, r, { odj: (r.odj || []).join('\n') }) : { date: today(), participants: S.meId ? [S.meId] : [] },
+    onSubmit: v => {
+      const rid = r ? r.id : uid();
+      v.odj = v.odj ? v.odj.split('\n').map(s => s.trim()).filter(Boolean) : [];
+      act(async () => {
+        await mutateProject(key, x => {
+          x.reunions = x.reunions || [];
+          if (r) Object.assign(x.reunions.find(y => y.id === r.id), v);
+          else x.reunions.push(Object.assign({ id: rid, pointsAbordes: '', actions: [] }, v));
+        }, r ? 'a modifié une réunion' : `a planifié une réunion le ${fmtD(v.date)}`);
+        go(`#/projet/${key}/reunions/${rid}`);
+      }, 'Réunion enregistrée');
+    },
+    onDelete: r ? () => act(async () => { await mutateProject(key, x => { x.reunions = x.reunions.filter(y => y.id !== r.id); }, 'a supprimé une réunion'); go(`#/projet/${key}/reunions`); }) : null
+  });
+}
+
+function actionForm(key, rid, a) {
+  const d = S.projects.get(key).data;
+  openForm({
+    title: a ? 'Modifier l\'action' : 'Nouvelle action',
+    fields: [
+      { n: 'texte', l: 'Action', req: true, full: true },
+      { n: 'lotId', l: 'Lot', t: 'select', o: [['', 'Sans lot'], ...(d.lots || []).map(l => [l.id, l.nom])] },
+      { n: 'echeance', l: 'Échéance', t: 'date' },
+      { n: 'respId', l: 'Responsable', t: 'select', html: personOpts(a ? a.respId : '') },
+      { n: 'creer', l: 'Créer aussi la tâche correspondante', t: 'checkbox', full: true, def: !a }
+    ],
+    values: a || {},
+    onSubmit: v => act(() => mutateProject(key, x => {
+      const r = x.reunions.find(y => y.id === rid); r.actions = r.actions || [];
+      let ac = a ? r.actions.find(y => y.id === a.id) : null;
+      const creer = v.creer; delete v.creer;
+      if (ac) Object.assign(ac, v); else { ac = Object.assign({ id: uid(), tacheId: '' }, v); r.actions.push(ac); }
+      if (creer && !ac.tacheId) {
+        const tid = uid(); x.taches = x.taches || [];
+        x.taches.push({ id: tid, titre: ac.texte, lotId: ac.lotId, echeance: ac.echeance, respId: ac.respId, statut: 'afaire', creeLe: today(), note: `Décidée en réunion le ${fmtD(r.date)}` });
+        ac.tacheId = tid;
+      }
+    }, `a enregistré l'action « ${v.texte} »`), 'Action enregistrée'),
+    onDelete: a ? () => act(() => mutateProject(key, x => { const r = x.reunions.find(y => y.id === rid); r.actions = r.actions.filter(y => y.id !== a.id); }, 'a supprimé une action')) : null
+  });
+}
+
+function financementForm(key, f) {
+  openForm({
+    title: f ? 'Modifier le financement' : 'Nouveau financement',
+    fields: [
+      { n: 'financeur', l: 'Financeur', req: true, full: true },
+      { n: 'nature', l: 'Nature', t: 'select', o: ['Subvention', 'Mécénat', 'Appel à projets', 'Fonds propres', 'Autre'].map(x => [x, x]) },
+      { n: 'montant', l: 'Montant (€)', t: 'number' },
+      { n: 'depot', l: 'Date de dépôt / échéance', t: 'date' },
+      { n: 'statut', l: 'Statut', t: 'select', o: Object.entries(FIN_STATUTS) },
+      { n: 'note', l: 'Note', t: 'textarea', full: true, rows: 2 }
+    ],
+    values: f || { statut: 'adeposer', nature: 'Subvention' },
+    onSubmit: v => act(() => mutateProject(key, x => { x.financements = x.financements || []; if (f) Object.assign(x.financements.find(y => y.id === f.id), v); else x.financements.push(Object.assign({ id: uid() }, v)); }, `a enregistré le financement « ${v.financeur} »`), 'Financement enregistré'),
+    onDelete: f ? () => act(() => mutateProject(key, x => { x.financements = x.financements.filter(y => y.id !== f.id); }, `a supprimé le financement « ${f.financeur} »`)) : null
+  });
+}
+
+function partenaireForm(key, pa) {
+  openForm({
+    title: pa ? 'Modifier le partenaire' : 'Nouveau partenaire',
+    fields: [
+      { n: 'nom', l: 'Partenaire', req: true, full: true },
+      { n: 'type', l: 'Rôle', t: 'select', o: ['Collectivité', 'Accompagnement', 'Financeur', 'Prestataire', 'Association', 'Autre'].map(x => [x, x]) },
+      { n: 'contact', l: 'Contact (nom, fonction)' },
+      { n: 'tel', l: 'Téléphone', t: 'tel' },
+      { n: 'email', l: 'E-mail', t: 'email' },
+      { n: 'note', l: 'Note', t: 'textarea', full: true, rows: 2 }
+    ],
+    values: pa || { type: 'Collectivité' },
+    onSubmit: v => act(() => mutateProject(key, x => { x.partenaires = x.partenaires || []; if (pa) Object.assign(x.partenaires.find(y => y.id === pa.id), v); else x.partenaires.push(Object.assign({ id: uid() }, v)); }, `a enregistré le partenaire « ${v.nom} »`), 'Partenaire enregistré'),
+    onDelete: pa ? () => act(() => mutateProject(key, x => { x.partenaires = x.partenaires.filter(y => y.id !== pa.id); }, `a retiré le partenaire « ${pa.nom} »`)) : null
+  });
+}
+
+function personForm(pe) {
+  openForm({
+    title: pe ? 'Modifier la fiche' : 'Ajouter une personne',
+    fields: [
+      { n: 'nom', l: 'Prénom et nom', req: true, full: true },
+      { n: 'email', l: 'E-mail Microsoft 365', t: 'email', full: true, ph: 'prenom.nom@…' },
+      { n: 'statut', l: 'Statut', t: 'select', o: [['', '—'], ...PERS_STATUTS.map(x => [x, x])] },
+      { n: 'fonction', l: 'Fonction' },
+      { n: 'tel', l: 'Téléphone', t: 'tel' }
+    ],
+    values: pe || {},
+    onSubmit: v => { v.email = (v.email || '').toLowerCase(); act(() => mutateAnn(a => { if (pe) Object.assign(a.personnes.find(x => x.id === pe.id), v); else a.personnes.push(Object.assign({ id: uid() }, v)); }), 'Fiche enregistrée'); },
+    onDelete: pe && pe.id !== S.meId ? () => act(() => mutateAnn(a => { a.personnes = a.personnes.filter(x => x.id !== pe.id); }), 'Personne retirée de l\'annuaire') : null
+  });
+}
+
+function membreForm(key) {
+  const d = S.projects.get(key).data;
+  const deja = new Set((d.equipe || []).map(m => m.personId));
+  const dispo = persons().filter(p => !deja.has(p.id));
+  if (!dispo.length) { toast('Toutes les personnes de l\'annuaire sont déjà dans l\'équipe. Ajoutez-en dans « Personnes ».', true); return; }
+  openForm({
+    title: 'Ajouter un membre',
+    fields: [{ n: 'personId', l: 'Personne', t: 'select', o: dispo.map(p => [p.id, p.nom]), full: true }, { n: 'role', l: 'Rôle dans le projet', full: true, ph: 'Contributeur, référent…' }],
+    onSubmit: v => act(() => mutateProject(key, x => { x.equipe = x.equipe || []; x.equipe.push(v); }, `a ajouté ${pname(v.personId)} à l'équipe`), 'Membre ajouté')
+  });
+}
+
+function uploadForm(key) {
+  openForm({
+    title: 'Déposer des documents',
+    fields: [{ n: 'dossier', l: 'Ranger dans', t: 'select', o: DOC_DOSSIERS.map(x => [x, x]), full: true }, { n: 'files', l: 'Fichiers', t: 'file', multiple: true, req: true, full: true }],
+    submit: 'Déposer',
+    onSubmit: v => act(async () => {
+      toast('Envoi en cours…');
+      for (const f of v.files) await store.uploadDoc(key, v.dossier, f);
+      delete S.docs[key];
+      await mutateProject(key, () => {}, `a déposé ${v.files.length > 1 ? v.files.length + ' documents' : '« ' + v.files[0].name + ' »'}`);
+      loadDocs(key);
+    }, 'Document(s) déposé(s)')
+  });
+}
+
+const docsLoading = new Set();
+async function loadDocs(key) {
+  if (docsLoading.has(key)) return;
+  docsLoading.add(key);
+  try { S.docs[key] = await store.listDocs(key); } catch (e) { S.docs[key] = []; }
+  docsLoading.delete(key);
+  if (S.route.key === key) render();
+}
+
+/* ---------- Coquille ---------- */
+function shell(content, crumb) {
+  const r = S.route;
+  const nav = [['home', 'Tableau de bord', 'grid', '#/'], ['mes-taches', 'Mes tâches', 'check', '#/mes-taches'], ['taches', 'Toutes les tâches', 'layers', '#/taches'], ['reunions', 'Réunions', 'cal', '#/reunions'], ['personnes', 'Personnes', 'users', '#/personnes'], ['synthese', 'Synthèse CA', 'file', '#/synthese']];
+  const mine = allTasks(t => t.respId === S.meId && t.statut !== 'termine').length;
+  const navH = nav.map(([n, l, i, h]) => `<a href="${h}" class="${r.name === n ? 'on' : ''}">${ic(i)}${l}${n === 'mes-taches' && mine ? `<span class="badge">${mine}</span>` : ''}</a>`).join('');
+  const plist = activeProjects().map(p => `<a href="#/projet/${p.key}" class="${r.key === p.key ? 'on' : ''}"><span class="dot" style="background:${(POLES[p.data.pole] || POLES.Direction)[2]}"></span>${esc(p.data.nom)}</a>`).join('') || '<span style="padding:0 14px;font-size:13px;color:#A9ABD6">Aucun projet</span>';
+  const bn = [['home', 'Accueil', 'grid', '#/'], ['projets', 'Projets', 'layers', '#/projets'], ['mes-taches', 'Mes tâches', 'check', '#/mes-taches'], ['reunions', 'Réunions', 'cal', '#/reunions']];
+  return `<div class="shell">
+  <aside class="sb">
+    <a href="#/" class="brand"><img src="logo.png" alt="Logo ASSDCA"><span><b>ASSDCA</b><span>Suivi des projets</span></span></a>
+    <nav aria-label="Navigation principale">${navH}</nav>
+    <div><div class="sec"><span>PROJETS EN COURS</span><a href="#/nouveau" aria-label="Nouveau projet">${ic('plus', 16)}</a></div><div class="plist">${plist}<a href="#/projets" style="color:#A9ABD6;font-size:12.5px">Tous les projets…</a></div></div>
+    <div class="foot">
+      <div class="store">${ic('folder', 16, '#A8E5C2')}<span><b>${esc(store.label)}</b>${esc(store.sub)}</span></div>
+      <div class="me">${av(S.user.nom, 34, '#fff', '#1C1C68')}<span><b>${esc(S.user.nom)}</b><br>${DEMO ? '<button data-a="resetDemo">Effacer la démo</button>' : '<button data-a="logout">Se déconnecter</button>'}</span></div>
+    </div>
+  </aside>
+  <div class="main">
+    ${DEMO ? '<div class="demo">Mode démonstration : les données sont enregistrées uniquement dans ce navigateur. Renseignez config.js pour utiliser SharePoint.</div>' : ''}
+    <header class="top">
+      <span class="crumb">${crumb || ''}</span>
+      <div class="right">
+        <label class="search">${ic('search', 16)}<input type="search" id="q" placeholder="Rechercher un projet, une tâche, une personne" aria-label="Rechercher" autocomplete="off"><div class="sresults" id="sres" hidden></div></label>
+        <a href="#/nouveau" class="btn p newp">${ic('plus', 16)}Nouveau projet</a>
+      </div>
+    </header>
+    <main class="content">${content}</main>
+  </div>
+</div>
+<nav class="bottomnav" aria-label="Navigation">${bn.map(([n, l, i, h]) => `<a href="${h}" class="${r.name === n || (n === 'projets' && r.name === 'projet') ? 'on' : ''}">${ic(i, 22)}${l}${n === 'mes-taches' && mine ? `<span class="badge">${mine}</span>` : ''}</a>`).join('')}</nav>
+<button class="fab" data-a="quickTask" aria-label="Ajouter une tâche">${ic('plus', 28)}</button>`;
+}
+
+/* ---------- Vues ---------- */
+function projectCard(p) {
+  const d = p.data, pr = progress(d), col = (POLES[d.pole] || POLES.Direction)[0], nx = nextDeadline(d), late = nx && nx.date < today(), cd = countdown(d);
+  return `<a class="pcard" href="#/projet/${p.key}">
+    <div class="hd">${poleChip(d.pole)}${meteoChip(d.meteo)}</div>
+    <div style="display:flex;flex-direction:column;gap:6px"><span class="tt">${esc(d.nom)}</span><span class="meta">${d.piloteId ? av(d.piloteId, 22) + esc(pname(d.piloteId)) : 'Pilote à désigner'}</span></div>
+    <div style="display:flex;flex-direction:column;gap:6px"><div class="hd" style="font-size:13px"><span class="muted">Avancement</span><b>${pr.done}/${pr.total} tâches · ${pr.pct} %</b></div>${bar(pr.pct, col)}</div>
+    <div class="ft">${nx ? `<span class="${late ? 'late' : 'muted'}" style="display:flex;gap:6px;align-items:center">${ic('clock', 14)}${fmtDs(nx.date)} · ${esc(nx.label)}</span>` : '<span class="muted">Aucune échéance</span>'}
+    ${cd ? `<span class="cd">${cd} · ${esc(d.libelleCible || 'échéance')} ${fmtD(d.cible)}</span>` : ''}</div>
+  </a>`;
+}
+
+function vHome() {
+  const projs = activeProjects();
+  const late = allTasks(isLate).sort((a, b) => a.t.echeance.localeCompare(b.t.echeance));
+  const in30 = allTasks(t => t.statut !== 'termine' && t.echeance && t.echeance >= today() && t.echeance <= addDays(today(), 30)).length;
+  const watch = projs.filter(p => p.data.meteo === 'watch' || p.data.meteo === 'late').length;
+  const reus = [];
+  projs.forEach(p => (p.data.reunions || []).forEach(r => { if (r.date >= today()) reus.push({ r, p }); }));
+  reus.sort((a, b) => (a.r.date + (a.r.heure || '')).localeCompare(b.r.date + (b.r.heure || '')));
+  const ca = S.ann.reglages.prochainCA;
+  const poles = [...new Set(projs.map(p => p.data.pole).filter(Boolean))];
+  const shown = projs.filter(p => !S.filt.pole || p.data.pole === S.filt.pole);
+  const prenom = (S.user.nom || '').split(' ')[0];
+  return shell(`
+  <div class="pagehd"><div><h1>Bonjour ${esc(prenom)}</h1><p>${esc(fmtLong(today()))}${ca && ca >= today() ? ` · prochain conseil d'administration <b style="color:#101828">${days(today(), ca) === 0 ? 'aujourd\'hui' : days(today(), ca) === 1 ? 'demain' : 'le ' + fmtLong(ca)}</b>` : ''}</p></div>
+  <a href="#/synthese" class="btn hide-m">${ic('file', 16)}Préparer la synthèse CA</a></div>
+  <div class="grid4">
+    ${kpi('layers', projs.length, 'projets en cours')}
+    ${kpi('alert', late.length, 'tâches en retard', '#B42318', '#FDECEA')}
+    ${kpi('clock', in30, 'échéances sous 30 jours', '#93370D', '#FEF3DC')}
+    ${kpi('cloud', watch, 'projets à surveiller ou en retard', '#93370D', '#FEF3DC')}
+  </div>
+  <section style="display:flex;flex-direction:column;gap:14px">
+    <div class="hd"><h2 style="font-size:17px">Projets en cours</h2>${poles.length > 1 ? `<div class="chips">${['', ...poles].map(po => `<button class="fchip${S.filt.pole === po ? ' on' : ''}" data-a="fpole" data-v="${esc(po)}">${po ? esc(po) : 'Tous · ' + projs.length}</button>`).join('')}</div>` : ''}</div>
+    ${shown.length ? `<div class="grid3">${shown.map(projectCard).join('')}</div>` : empty(`Aucun projet pour l'instant. <a href="#/nouveau">Créer le premier projet</a>`)}
+  </section>
+  <div class="grid2">
+    <section class="card"><div class="hd"><h2>Tâches en retard</h2><a href="#/taches" style="font-size:13px;font-weight:600">Tout voir</a></div><div>${late.slice(0, 6).map(({ t, p }) => `<a class="row rowlink" href="#/projet/${p.key}/taches">${dateBox(t.echeance, true)}<span class="t"><b>${esc(t.titre)}</b><small>${esc(p.data.nom)}${t.respId ? ' · ' + esc(pname(t.respId)) : ''}</small></span></a>`).join('') || empty('Aucune tâche en retard.')}</div></section>
+    <section class="card"><div class="hd"><h2>Prochaines réunions</h2><a href="#/reunions" style="font-size:13px;font-weight:600">Tout voir</a></div><div>${reus.slice(0, 5).map(({ r, p }) => `<a class="row rowlink" href="#/projet/${p.key}/reunions/${r.id}">${dateBox(r.date)}<span class="t"><b>${esc(r.titre || r.type)}</b><small>${esc(p.data.nom)}${r.heure ? ' · ' + esc(r.heure.replace(':', ' h ')) : ''}</small></span></a>`).join('') || empty('Aucune réunion planifiée.')}</div></section>
+  </div>`, '<b>Tableau de bord</b>');
+}
+
+function vProjets() {
+  const groups = Object.entries(PSTATUT).map(([s, l]) => [l, allProjects().filter(p => (p.data.statut || 'actif') === s)]).filter(g => g[1].length);
+  return shell(`<div class="pagehd"><div><h1>Projets</h1><p>${S.projects.size} projet${S.projects.size > 1 ? 's' : ''} au total</p></div><a href="#/nouveau" class="btn p">${ic('plus', 16)}Nouveau projet</a></div>
+  ${groups.map(([l, ps]) => `<section style="display:flex;flex-direction:column;gap:12px"><h2 style="font-size:17px">${l} · ${ps.length}</h2><div class="grid3">${ps.map(projectCard).join('')}</div></section>`).join('') || empty('Aucun projet pour l\'instant. <a href="#/nouveau">Créer le premier projet</a>')}`, '<b>Projets</b>');
+}
+
+function taskRow(t, p, showProj) {
+  const lot = (p.data.lots || []).find(l => l.id === t.lotId);
+  const ro = !canEdit(p);
+  return `<div class="row"><input type="checkbox" class="check" data-chg="toggleTask" data-k="${p.key}" data-t="${t.id}"${t.statut === 'termine' ? ' checked' : ''}${ro ? ' disabled' : ''} aria-label="Terminée">
+    <span class="t" style="cursor:pointer" data-a="editTask" data-k="${p.key}" data-t="${t.id}"><b style="${t.statut === 'termine' ? 'text-decoration:line-through;color:#475467' : ''}">${esc(t.titre)}</b><small>${[showProj ? p.data.nom : '', lot ? lot.nom : '', t.statut !== 'afaire' && t.statut !== 'termine' ? STATUTS[t.statut] : '', t.bloque ? 'bloquée par : ' + t.bloque : ''].filter(Boolean).map(esc).join(' · ')}</small></span>
+    ${t.respId ? av(t.respId, 26) : ''}<span style="font-size:13px;min-width:74px;text-align:right" class="${isLate(t) ? 'late' : 'muted'}">${fmtD(t.echeance)}</span></div>`;
+}
+
+function vMesTaches() {
+  const mine = allTasks(t => t.respId === S.meId);
+  const open = mine.filter(x => x.t.statut !== 'termine');
+  const wk = addDays(today(), 7);
+  const groups = [
+    ['En retard', open.filter(x => isLate(x.t))],
+    ['Cette semaine', open.filter(x => x.t.echeance && x.t.echeance >= today() && x.t.echeance <= wk)],
+    ['Plus tard', open.filter(x => x.t.echeance && x.t.echeance > wk)],
+    ['Sans échéance', open.filter(x => !x.t.echeance)],
+    ['Terminées ces 14 derniers jours', mine.filter(x => x.t.statut === 'termine' && x.t.termineLe && x.t.termineLe >= addDays(today(), -14))]
+  ].filter(g => g[1].length);
+  return shell(`<div class="pagehd"><div><h1>Mes tâches</h1><p>${open.length} tâche${open.length > 1 ? 's' : ''} à réaliser</p></div><button class="btn p" data-a="quickTask">${ic('plus', 16)}Nouvelle tâche</button></div>
+  ${groups.map(([l, xs]) => `<section class="card"><div class="hd"><h2>${l} · ${xs.length}</h2></div><div>${xs.sort((a, b) => (a.t.echeance || '9').localeCompare(b.t.echeance || '9')).map(x => taskRow(x.t, x.p, true)).join('')}</div></section>`).join('') || empty('Aucune tâche ne vous est attribuée. Bravo, ou ajoutez-en une avec le bouton ci-dessus.')}`, '<b>Mes tâches</b>');
+}
+
+function vTaches() {
+  const f = S.filt;
+  const xs = allTasks((t, p) => (!f.tProj || p.key === f.tProj) && (!f.tResp || (f.tResp === 'moi' ? t.respId === S.meId : t.respId === f.tResp))
+    && (!f.tEch || (f.tEch === 'retard' ? isLate(t) : f.tEch === '30' ? (t.echeance && t.echeance <= addDays(today(), 30) && t.statut !== 'termine') : f.tEch === 'ca' ? (S.ann.reglages.prochainCA && t.echeance && t.echeance <= S.ann.reglages.prochainCA && t.statut !== 'termine') : true)));
+  const cols = Object.entries(STATUTS).map(([s, l]) => {
+    let items = xs.filter(x => (x.t.statut || 'afaire') === s).sort((a, b) => (a.t.echeance || '9').localeCompare(b.t.echeance || '9'));
+    const more = s === 'termine' && items.length > 8 ? items.length - 8 : 0;
+    if (more) items = items.sort((a, b) => (b.t.termineLe || '').localeCompare(a.t.termineLe || '')).slice(0, 8);
+    return `<section class="kcol" data-drop="${s}"><h3>${l} · ${xs.filter(x => (x.t.statut || 'afaire') === s).length}</h3>
+    ${items.map(({ t, p }) => `<div class="kc${s === 'termine' ? ' isdone' : ''}" draggable="${canEdit(p)}" data-drag="${p.key}|${t.id}" data-a="editTask" data-k="${p.key}" data-t="${t.id}"><b>${esc(t.titre)}</b><span class="muted">${esc(p.data.nom)}</span><div class="ln"><span>${esc(pname(t.respId) || 'Non attribuée')}</span><span class="${isLate(t) ? 'late' : ''}">${fmtDs(t.echeance)}${isLate(t) ? ' · en retard' : ''}</span></div>${t.bloque ? `<span style="color:#93370D;font-size:12px">Bloquée par : ${esc(t.bloque)}</span>` : ''}</div>`).join('')}
+    ${more ? `<span class="muted" style="font-size:12.5px;padding:0 4px">et ${more} autres</span>` : ''}
+    ${s === 'afaire' ? '<button class="btn ghost" data-a="quickTask">+ Ajouter une tâche</button>' : ''}</section>`;
+  }).join('');
+  return shell(`<div class="pagehd"><div><h1>Toutes les tâches</h1><p>Tous projets confondus · ${allTasks(isLate).length} en retard</p></div></div>
+  <div class="chips" style="align-items:center">
+    <label class="muted" style="display:flex;gap:6px;align-items:center">Projet <select class="fsel" data-f="tProj" style="min-height:38px;border:1px solid #D0D5DD;border-radius:10px;padding:0 8px">${opts([['', 'Tous'], ...activeProjects().map(p => [p.key, p.data.nom])], f.tProj)}</select></label>
+    <label class="muted" style="display:flex;gap:6px;align-items:center">Responsable <select class="fsel" data-f="tResp" style="min-height:38px;border:1px solid #D0D5DD;border-radius:10px;padding:0 8px">${opts([['', 'Tout le monde'], ['moi', 'Mes tâches'], ...persons().map(p => [p.id, p.nom])], f.tResp)}</select></label>
+    <label class="muted" style="display:flex;gap:6px;align-items:center">Échéance <select class="fsel" data-f="tEch" style="min-height:38px;border:1px solid #D0D5DD;border-radius:10px;padding:0 8px">${opts([['', 'Toutes'], ['retard', 'En retard'], ['ca', 'Avant le prochain CA'], ['30', 'Sous 30 jours']], f.tEch)}</select></label>
+  </div>
+  <div class="kanban">${cols}</div>
+  <p class="muted hide-m" style="margin:0;font-size:12.5px">Astuce : faites glisser une carte d'une colonne à l'autre pour changer son statut.</p>`, '<b>Toutes les tâches</b>');
+}
+
+function vReunions() {
+  const all = [];
+  activeProjects().forEach(p => (p.data.reunions || []).forEach(r => all.push({ r, p })));
+  const up = all.filter(x => x.r.date >= today()).sort((a, b) => (a.r.date + (a.r.heure || '')).localeCompare(b.r.date + (b.r.heure || '')));
+  const past = all.filter(x => x.r.date < today()).sort((a, b) => b.r.date.localeCompare(a.r.date)).slice(0, 30);
+  const row = ({ r, p }) => `<a class="row rowlink" href="#/projet/${p.key}/reunions/${r.id}">${dateBox(r.date)}<span class="t"><b>${esc(r.titre || r.type)}</b><small>${esc(p.data.nom)}${r.heure ? ' · ' + esc(r.heure.replace(':', ' h ')) : ''}${r.lieu ? ' · ' + esc(r.lieu) : ''}</small></span>${r.date < today() ? `<span class="muted" style="font-size:12.5px">${r.pointsAbordes ? 'compte rendu saisi' : 'sans compte rendu'}</span>` : ''}</a>`;
+  return shell(`<div class="pagehd"><div><h1>Réunions</h1><p>Toutes les réunions des projets en cours</p></div>${activeProjects().length ? `<button class="btn p" data-a="newReunionGlobal">${ic('plus', 16)}Nouvelle réunion</button>` : ''}</div>
+  <section class="card"><div class="hd"><h2>À venir · ${up.length}</h2></div><div>${up.map(row).join('') || empty('Aucune réunion à venir.')}</div></section>
+  <section class="card"><div class="hd"><h2>Passées</h2></div><div>${past.map(row).join('') || empty('Aucune réunion passée.')}</div></section>`, '<b>Réunions</b>');
+}
+
+function vPersonnes() {
+  const sel = S.route.sel ? person(S.route.sel) : person(S.meId);
+  const aff = pid => activeProjects().filter(p => p.data.piloteId === pid || (p.data.equipe || []).some(m => m.personId === pid));
+  const open = pid => allTasks(t => t.respId === pid && t.statut !== 'termine');
+  const rows = persons().slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr')).map(p => {
+    const o = open(p.id), l = o.filter(x => isLate(x.t)).length;
+    return `<tr class="click" data-a="selPerson" data-id="${p.id}"${sel && sel.id === p.id ? ' style="background:#EEF0F8"' : ''}><td><span style="display:flex;align-items:center;gap:10px">${av(p.id, 30)}<b>${esc(p.nom)}</b></span></td><td>${esc(p.statut || '')}</td><td>${esc(p.fonction || '')}</td><td>${aff(p.id).length}</td><td>${o.length}${l ? ` · <span class="late">${l} en retard</span>` : ''}</td></tr>`;
+  }).join('');
+  const detail = sel ? `<section class="card"><div style="display:flex;gap:12px;align-items:center">${av(sel.id, 46)}<div style="flex:1"><h2 style="font-size:17px">${esc(sel.nom)}</h2><span class="muted">${esc([sel.fonction, sel.statut].filter(Boolean).join(' · '))}</span></div><button class="btn sm" data-a="editPerson" data-id="${sel.id}">${ic('edit', 14)}Modifier</button></div>
+    <div style="font-size:13px;display:flex;flex-direction:column;gap:4px">${sel.email ? `<a href="mailto:${esc(sel.email)}">${esc(sel.email)}</a>` : ''}${sel.tel ? `<a href="tel:${esc(sel.tel)}">${esc(sel.tel)}</a>` : ''}</div>
+    <b style="color:#1C1C68">Affecté à</b>${aff(sel.id).map(p => `<a href="#/projet/${p.key}" style="display:flex;justify-content:space-between;font-size:13.5px;text-decoration:none"><span>${esc(p.data.nom)}</span><span class="muted">${p.data.piloteId === sel.id ? 'pilote' : esc(((p.data.equipe || []).find(m => m.personId === sel.id) || {}).role || 'membre')}</span></a>`).join('') || '<span class="muted">Aucun projet.</span>'}
+    <b style="color:#1C1C68">Tâches ouvertes</b><div>${open(sel.id).slice(0, 8).map(x => taskRow(x.t, x.p, true)).join('') || '<span class="muted">Aucune.</span>'}</div></section>` : '';
+  return shell(`<div class="pagehd"><div><h1>Personnes</h1><p>Annuaire commun à tous les projets</p></div><button class="btn p" data-a="newPerson">${ic('plus', 16)}Ajouter une personne</button></div>
+  <div class="cols"><div class="l"><section class="card flush"><div class="scroll"><table class="t"><thead><tr><th>Nom</th><th>Statut</th><th>Fonction</th><th>Projets</th><th>Tâches ouvertes</th></tr></thead><tbody>${rows}</tbody></table></div></section></div><div class="r">${detail}</div></div>`, '<b>Personnes</b>');
+}
+
+function vNouveau() {
+  const fields = projectFields({ piloteId: S.meId });
+  return shell(`<div class="pagehd"><div><h1 style="text-transform:uppercase">Nouveau projet</h1><p>Un dossier est créé automatiquement dans SharePoint, avec ses sous-dossiers de documents.</p></div></div>
+  <form class="card" id="newp" novalidate>
+    <div class="form">${fields.map(x => {
+      if (x.t === 'textarea') return `<label class="full">${x.l}<textarea name="${x.n}" rows="2"></textarea></label>`;
+      if (x.t === 'select') return `<label>${x.l}<select name="${x.n}">${x.html || opts(x.o, '')}</select></label>`;
+      if (x.t === 'checkbox') return `<label class="cb full"><input type="checkbox" class="check" name="${x.n}" checked>${x.l}</label>`;
+      return `<label${x.full ? ' class="full"' : ''}>${x.l}<input type="${x.t || 'text'}" name="${x.n}" placeholder="${esc(x.ph || '')}"${x.n === 'debut' ? ` value="${today()}"` : ''}></label>`;
+    }).join('')}
+    <label class="full">Lots de travail : partir d'un modèle<select name="modele">${opts(Object.keys(MODELES).map(m => [m, m]), '')}</select></label>
+    <label class="full">Lots (un par ligne, modifiables ensuite)<textarea name="lots" rows="6">${MODELES[Object.keys(MODELES)[0]].join('\n')}</textarea></label></div>
+    <div class="dlg-acts" style="display:flex;justify-content:flex-end;gap:10px"><a href="#/" class="btn">Annuler</a><button class="btn p" type="submit">Créer le projet</button></div>
+  </form>`, '<a href="#/">Tableau de bord</a> › <b>Nouveau projet</b>');
+}
+
+async function createProject(form) {
+  const v = {};
+  [...form.elements].forEach(el => { if (el.name) v[el.name] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value.trim(); });
+  if (!v.nom) { toast('Le nom du projet est obligatoire.', true); form.elements.nom.focus(); return; }
+  const year = (v.debut || today()).slice(0, 4);
+  const n = [...S.projects.values()].filter(p => (p.data.ref || '').startsWith(year + '-')).length + 1;
+  const lots = v.lots.split('\n').map(s => s.trim()).filter(Boolean).map(nom => ({ id: uid(), nom, debut: v.debut || '', fin: v.cible || '' }));
+  const data = {
+    id: uid(), ref: `${year}-${String(n).padStart(3, '0')}`, nom: v.nom, description: v.description, pole: v.pole, piloteId: v.piloteId, axe: v.axe,
+    debut: v.debut, cible: v.cible, libelleCible: v.libelleCible, financementsVises: v.financementsVises, budgetDepenses: v.budgetDepenses, inclureCA: v.inclureCA,
+    statut: 'actif', meteo: 'ok', faitsMarquants: '', pointsAttention: '', depensesEngagees: '', lots, taches: [], reunions: [], jalons: [], financements: [], partenaires: [],
+    equipe: [], historique: [{ q: new Date().toISOString(), par: S.user.nom, action: 'a créé le projet' }], creeLe: today(), creePar: S.user.nom, verrou: null
+  };
+  form.querySelector('button[type=submit]').disabled = true;
+  try {
+    const { key, etag } = await store.createProject(data);
+    S.projects.set(key, { key, data, etag });
+    toast('Projet créé'); go(`#/projet/${key}`);
+  } catch (e) { console.error(e); toast(e.code === 403 ? 'Vous n\'avez pas le droit de créer de dossier ici.' : (e.msg || 'Création impossible.'), true); form.querySelector('button[type=submit]').disabled = false; }
+}
+
+/* ---------- Projet ---------- */
+function pHeader(p, tab) {
+  const d = p.data, cd = countdown(d), pr = progress(d), ro = !canEdit(p);
+  const tabs = [['bord', 'Tableau de bord'], ['planning', 'Rétroplanning'], ['taches', 'Tâches'], ['reunions', 'Réunions'], ['documents', 'Documents'], ['equipe', 'Équipe'], ['finances', 'Finances'], ['partenaires', 'Partenaires'], ['historique', 'Historique']];
+  const full = tab === 'bord';
+  const lots = (d.lots || []).map(l => { const t = tasksOf(d).filter(x => x.lotId === l.id); const dn = t.filter(x => x.statut === 'termine').length; return `<div class="lot" ${ro ? '' : `data-a="editLot" data-id="${l.id}" style="cursor:pointer"`}><div><span style="font-weight:600">${esc(l.nom)}</span><span class="muted">${dn}/${t.length}</span></div>${bar(t.length ? Math.round(dn * 100 / t.length) : 0, (POLES[d.pole] || POLES.Direction)[0])}</div>`; }).join('');
+  return `${lockedByOther(d) ? `<div class="lock" role="status"><span style="display:flex;align-items:center;gap:10px">${ic('alert', 18)}<span><b>${esc(d.verrou.nom)} modifie ce projet.</b> Vous êtes en lecture seule jusqu'à la fin de sa modification.</span></span><button class="btn sm" data-a="refreshP">${ic('refresh', 14)}Actualiser</button></div>` : ''}
+  <section class="phead">
+    <div class="in">
+      <div class="tl">
+        <div class="chips">${poleChip(d.pole)}${meteoChip(d.meteo)}${(d.statut || 'actif') !== 'actif' ? `<span class="chip" style="background:#F2F4F7;color:#344054">${PSTATUT[d.statut]}</span>` : ''}<span class="chip" style="background:#F2F4F7;color:#475467">${esc(d.ref || '')}</span></div>
+        <h1>${esc(d.nom)}</h1>
+        ${full && d.description ? `<p>${esc(d.description)}</p>` : ''}
+        <div class="meta"><span style="display:flex;align-items:center;gap:8px">${d.piloteId ? av(d.piloteId, 26) + `<span><b style="color:#101828">${esc(pname(d.piloteId))}</b> · pilote</span>` : 'Pilote à désigner'}</span>${d.debut || d.cible ? `<span style="display:flex;align-items:center;gap:6px">${ic('cal', 15)}${fmtD(d.debut)} → ${fmtD(d.cible)}</span>` : ''}${d.axe ? `<span>CAP 2031 · ${esc(d.axe)}</span>` : ''}
+        ${ro ? '' : `<button class="btn sm" data-a="editProject">${ic('edit', 14)}Modifier</button>`}</div>
+      </div>
+      ${cd ? `<div class="count"><b>${cd}</b><span>${esc(d.libelleCible || 'avant l\'échéance')}<br>le ${esc(fmtLong(d.cible).replace(/^\S+ /, ''))}</span></div>` : ''}
+    </div>
+    ${full ? `<div style="padding:0 26px 10px" class="hd"><b style="font-family:Montserrat;color:#1C1C68;font-size:15px">Avancement par lot</b><span class="muted" style="font-size:13px">${pr.done} / ${pr.total} tâches · ${pr.pct} %</span></div>
+    <div class="lots">${lots}${ro ? '' : '<button class="btn ghost" style="min-height:56px" data-a="newLot">+ Ajouter un lot</button>'}</div>` : ''}
+    <nav class="tabs" aria-label="Sections du projet">${tabs.map(([t, l]) => `<a href="#/projet/${p.key}/${t}" class="${tab === t ? 'on' : ''}">${l}</a>`).join('')}</nav>
+  </section>`;
+}
+
+function tBord(p) {
+  const d = p.data, pr = progress(d), ro = !canEdit(p);
+  const late = tasksOf(d).filter(isLate).length;
+  const fin = (d.financements || []).filter(f => f.statut === 'accorde' || f.statut === 'verse').reduce((s, f) => s + (Number(f.montant) || 0), 0);
+  const vis = Number(d.financementsVises) || 0;
+  const nextR = (d.reunions || []).filter(r => r.date >= today()).sort(byDate('date'))[0];
+  const next = tasksOf(d).filter(t => t.statut !== 'termine').sort((a, b) => (a.echeance || '9').localeCompare(b.echeance || '9')).slice(0, 6);
+  const reus = (d.reunions || []).slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4);
+  const team = [d.piloteId ? { personId: d.piloteId, role: 'pilote' } : null, ...(d.equipe || []).filter(m => m.personId !== d.piloteId)].filter(Boolean);
+  const docs = S.docs[p.key];
+  if (!docs) loadDocs(p.key);
+  const ca = S.ann.reglages.prochainCA;
+  return `<div class="grid4">
+    ${kpi('check', `${pr.done}/${pr.total}`, 'tâches faites', '#1C1C68', '#E8E8F3', pr.pct)}
+    ${kpi('alert', late, late > 1 ? 'tâches en retard' : 'tâche en retard', late ? '#B42318' : '#067647', late ? '#FDECEA' : '#E3F4EA')}
+    ${kpi('layers', eur(fin), vis ? `financés sur ${eur(vis)} visés` : 'financements obtenus', '#0F766E', '#E0F2F1', vis ? Math.min(100, Math.round(fin * 100 / vis)) : null)}
+    ${kpi('cal', nextR ? fmtDs(nextR.date) : '—', nextR ? 'prochaine réunion · ' + esc(nextR.titre || nextR.type) : 'aucune réunion prévue')}
+  </div>
+  <div class="cols">
+    <div class="l">
+      <section class="card"><div class="hd"><h2>Prochaines tâches</h2>${ro ? '' : `<button class="btn p sm" data-a="newTask">${ic('plus', 15)}Tâche</button>`}</div><div>${next.map(t => taskRow(t, p)).join('') || empty('Aucune tâche ouverte.')}</div></section>
+      <section class="card"><div class="hd"><h2>Réunions</h2>${ro ? '' : `<button class="btn sm" data-a="newReunion">${ic('plus', 15)}Réunion</button>`}</div><div>${reus.map(r => `<a class="row rowlink" href="#/projet/${p.key}/reunions/${r.id}">${dateBox(r.date)}<span class="t"><b>${esc(r.titre || r.type)} · ${r.date >= today() ? 'à venir' : r.pointsAbordes ? 'compte rendu saisi' : 'compte rendu à saisir'}</b><small>${esc([(r.participants || []).map(pname).filter(Boolean).join(', '), r.invites].filter(Boolean).join(' · '))}</small></span></a>`).join('') || empty('Aucune réunion.')}</div></section>
+    </div>
+    <div class="r">
+      <section class="card" style="outline:2px solid #1C1C68;outline-offset:-2px">
+        <h2>Point d'avancement${ca ? ' · CA du ' + fmtDs(ca) : ' pour le CA'}</h2>
+        <div class="chips" role="group" aria-label="Météo du projet">${Object.entries(METEO).map(([k, x]) => `<button class="fchip" data-a="meteo" data-v="${k}" ${ro ? 'disabled' : ''} style="display:inline-flex;align-items:center;gap:6px;${(d.meteo || 'ok') === k ? `border:2px solid ${x[1]};background:${x[2]};color:${x[1]};font-weight:700` : ''}">${ic(x[3], 15)}${x[0]}</button>`).join('')}</div>
+        <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700">Faits marquants depuis le dernier CA<textarea class="ta" id="faits" rows="3" ${ro ? 'disabled' : ''}>${esc(d.faitsMarquants || '')}</textarea></label>
+        <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700">Points d'attention<textarea class="ta" id="attention" rows="2" placeholder="Retards, risques, points bloquants" ${ro ? 'disabled' : ''}>${esc(d.pointsAttention || '')}</textarea></label>
+        ${ro ? '' : '<button class="btn p" data-a="savePoint">Enregistrer le point</button>'}
+      </section>
+      <section class="card"><div class="hd"><h2>Équipe projet</h2><a href="#/projet/${p.key}/equipe" style="font-size:13px;font-weight:600">Gérer</a></div>
+        ${team.map(m => `<div style="display:flex;align-items:center;gap:12px;font-size:14px">${av(m.personId, 34)}<span><b>${esc(pname(m.personId))}</b><br><span class="muted" style="font-size:13px">${esc(m.role || 'membre')}</span></span></div>`).join('') || '<span class="muted">Aucun membre.</span>'}</section>
+      <section class="card"><div class="hd"><h2>Documents</h2><a href="#/projet/${p.key}/documents" style="font-size:13px;font-weight:600">Tout voir</a></div>
+        ${ro ? '' : `<button class="empty" style="cursor:pointer;background:none;font:inherit;display:flex;flex-direction:column;align-items:center;gap:6px" data-a="upload">${ic('upload', 22, '#1C1C68')}<b style="color:#101828">Déposer un document</b></button>`}
+        ${docs ? docs.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 4).map(f => `<a href="${esc(f.webUrl || '#')}" target="_blank" rel="noopener" style="display:flex;gap:8px;align-items:center;font-size:13.5px">${ic('file', 16)}${esc(f.name)}</a>`).join('') : '<span class="muted">Chargement…</span>'}</section>
+      <section class="card"><div class="hd"><h2>Historique</h2><a href="#/projet/${p.key}/historique" style="font-size:13px;font-weight:600">Tout voir</a></div>${histList(d, 4)}</section>
+    </div>
+  </div>`;
+}
+
+function histList(d, n) {
+  const h = (d.historique || []).slice(0, n);
+  return h.map(x => { const q = new Date(x.q); return `<div style="display:flex;gap:10px;font-size:13px">${av(x.par, 28, '#EEF0F8', '#1C1C68')}<span><b>${esc(x.par)}</b> ${esc(x.action)}<br><span class="muted" style="font-size:12px">${pad(q.getDate())}/${pad(q.getMonth() + 1)}/${q.getFullYear()} à ${pad(q.getHours())}:${pad(q.getMinutes())}</span></span></div>`; }).join('') || '<span class="muted">Aucune modification.</span>';
+}
+
+function tTaches(p) {
+  const d = p.data, ro = !canEdit(p);
+  const groups = [...(d.lots || []).map(l => [l.nom, tasksOf(d).filter(t => t.lotId === l.id), l.id]), ['Sans lot', tasksOf(d).filter(t => !t.lotId || !(d.lots || []).some(l => l.id === t.lotId)), '']].filter(g => g[1].length || g[2]);
+  return `<div class="hd"><span class="muted">${tasksOf(d).length} tâches · ${tasksOf(d).filter(isLate).length} en retard</span>${ro ? '' : `<button class="btn p" data-a="newTask">${ic('plus', 16)}Nouvelle tâche</button>`}</div>
+  ${groups.map(([l, ts, lid]) => `<section class="card"><div class="hd"><h2>${esc(l)} · ${ts.filter(t => t.statut === 'termine').length}/${ts.length}</h2>${ro ? '' : `<button class="btn sm ghost" data-a="newTask" data-lot="${lid}">+ Tâche</button>`}</div><div>${ts.sort((a, b) => ((a.statut === 'termine') - (b.statut === 'termine')) || (a.echeance || '9').localeCompare(b.echeance || '9')).map(t => taskRow(t, p)).join('') || '<span class="muted">Aucune tâche dans ce lot.</span>'}</div></section>`).join('')}`;
+}
+
+function tPlanning(p) {
+  const d = p.data, ro = !canEdit(p);
+  const ds = [d.debut, d.cible, ...(d.lots || []).flatMap(l => [l.debut, l.fin]), ...(d.jalons || []).map(j => j.date), today()].filter(Boolean).sort();
+  if (ds.length < 2) return empty('Renseignez les dates du projet et des lots pour afficher le rétroplanning.');
+  const s0 = parseD(ds[0]); const e0 = parseD(ds[ds.length - 1]);
+  const start = new Date(s0.getFullYear(), s0.getMonth(), 1); const end = new Date(e0.getFullYear(), e0.getMonth() + 1, 1);
+  const months = []; for (let m = new Date(start); m < end; m.setMonth(m.getMonth() + 1)) months.push(new Date(m));
+  const total = (end - start) / 864e5;
+  const pos = s => Math.max(0, Math.min(100, ((parseD(s) - start) / 864e5) / total * 100));
+  const col = (POLES[d.pole] || POLES.Direction)[0];
+  const tl = pos(today());
+  const lane = inner => `<div style="grid-column:2/-1">${months.map((m, i) => `<span style="position:absolute;top:0;bottom:0;left:${i / months.length * 100}%;border-left:1px solid #EEF0F3"></span>`).join('')}<span class="today" style="left:${tl}%"></span>${inner}</div>`;
+  const tpl = `grid-template-columns:220px repeat(${months.length},minmax(0,1fr))`;
+  const rows = (d.lots || []).map(l => {
+    const t = tasksOf(d).filter(x => x.lotId === l.id), dn = t.filter(x => x.statut === 'termine').length;
+    const a = l.debut || d.debut, b = l.fin || d.cible;
+    const inner = a && b ? `<span class="gb" ${ro ? '' : `data-a="editLot" data-id="${l.id}"`} style="left:${pos(a)}%;width:${Math.max(1.5, pos(b) - pos(a))}%;background:${col}" title="${esc(l.nom)} : ${fmtD(a)} → ${fmtD(b)}">${dn}/${t.length}</span>` : '';
+    return `<div class="lab" ${ro ? '' : `data-a="editLot" data-id="${l.id}" style="cursor:pointer"`}>${esc(l.nom)}</div>${lane(inner)}`;
+  }).join('');
+  const ms = (d.jalons || []).map(j => `<span class="ms" ${ro ? '' : `data-a="editJalon" data-id="${j.id}" style="cursor:pointer;left:${pos(j.date)}%"`} ${ro ? `style="left:${pos(j.date)}%"` : ''}><i></i>${esc(j.nom)} ${fmtDs(j.date)}</span>`).join('');
+  const cible = d.cible ? `<span class="ms" style="left:${pos(d.cible)}%"><i style="background:#B42318"></i>${esc(d.libelleCible ? 'Cible' : 'Date cible')} ${fmtDs(d.cible)}</span>` : '';
+  return `<section class="card"><div class="hd"><h2>Rétroplanning · ${MOIS_L[start.getMonth()]} ${start.getFullYear()} → ${MOIS_L[(end.getMonth() + 11) % 12]} ${new Date(end - 1).getFullYear()}</h2>${ro ? '' : `<div class="chips"><button class="btn sm" data-a="newLot">+ Lot</button><button class="btn sm" data-a="newJalon">+ Jalon</button></div>`}</div>
+  <div class="scroll"><div class="gantt"><div class="g" style="${tpl}"><div class="mh" style="padding-left:0">Lot</div>${months.map(m => `<div class="mh">${MOIS[m.getMonth()]}${m.getMonth() === 0 || m === months[0] ? ' ' + m.getFullYear() : ''}</div>`).join('')}${rows}<div class="lab" style="color:#1C1C68">Jalons</div>${lane(ms + cible)}</div></div></div>
+  <p class="muted" style="margin:0;font-size:12.5px">Cliquez sur un lot pour modifier ses dates. Le trait rouge marque aujourd'hui.</p></section>`;
+}
+
+function tReunions(p) {
+  const d = p.data, ro = !canEdit(p);
+  const list = (d.reunions || []).slice().sort((a, b) => b.date.localeCompare(a.date));
+  const sel = list.find(r => r.id === S.route.sub) || list.find(r => r.date >= today()) || list[0];
+  const side = `<section class="card" style="gap:8px">${ro ? '' : `<button class="btn p" data-a="newReunion">${ic('plus', 16)}Nouvelle réunion</button>`}
+    ${list.map(r => `<a href="#/projet/${p.key}/reunions/${r.id}" style="text-decoration:none;color:inherit;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px;font-size:13px;${sel && sel.id === r.id ? 'background:#EEF0F8' : ''}"><b style="color:#1C1C68">${esc(r.titre || r.type)}</b><span>${fmtD(r.date)}${r.heure ? ' · ' + esc(r.heure.replace(':', ' h ')) : ''}${r.date < today() ? (r.pointsAbordes ? ' · CR saisi' : ' · CR à saisir') : ' · à venir'}</span></a>`).join('') || '<span class="muted">Aucune réunion.</span>'}</section>`;
+  if (!sel) return `<div class="cols"><div class="r" style="flex:1 1 280px;max-width:320px">${side}</div><div class="l">${empty('Planifiez la première réunion du projet.')}</div></div>`;
+  const acts = sel.actions || [];
+  return `<div class="cols"><div class="r" style="flex:1 1 260px;max-width:320px">${side}</div><div class="l">
+  <section class="card">
+    <div class="hd" style="align-items:flex-start"><div><span class="muted" style="font-size:12px;font-weight:700;text-transform:uppercase">${esc(sel.type)} · ${sel.date >= today() ? 'à venir' : 'passée'}</span><h2 style="font-size:21px;font-weight:800">${esc(sel.titre ? sel.titre + ' · ' : '')}${esc(fmtLong(sel.date))}${sel.heure ? ' · ' + esc(sel.heure.replace(':', ' h ')) : ''}</h2>${sel.lieu ? `<span class="muted">${/^https?:/.test(sel.lieu) ? `<a href="${esc(sel.lieu)}" target="_blank" rel="noopener">Lien de visio</a>` : esc(sel.lieu)}</span>` : ''}</div>
+    ${ro ? '' : `<button class="btn sm" data-a="editReunion" data-id="${sel.id}">${ic('edit', 14)}Modifier</button>`}</div>
+    <div><b style="color:#1C1C68">Participants</b><div class="chips" style="margin-top:8px">${(sel.participants || []).map(id => `<span class="chip" style="background:#EEF0F8;color:#1C1C68">${esc(pname(id))}</span>`).join('')}${sel.invites ? `<span class="chip" style="background:#F2F4F7;color:#344054">${esc(sel.invites)}</span>` : ''}${!(sel.participants || []).length && !sel.invites ? '<span class="muted">Non renseignés</span>' : ''}</div></div>
+    <div><b style="color:#1C1C68">Ordre du jour</b>${(sel.odj || []).length ? `<ol style="margin:8px 0 0;padding-left:20px;line-height:1.8">${sel.odj.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : '<p class="muted" style="margin:6px 0 0">Non renseigné.</p>'}</div>
+  </section>
+  <section class="card"><h2>Points abordés</h2><textarea class="ta" id="cr" rows="6" placeholder="Synthèse des échanges, point par point" ${ro ? 'disabled' : ''}>${esc(sel.pointsAbordes || '')}</textarea>${ro ? '' : `<button class="btn p" style="align-self:flex-end" data-a="saveCR" data-id="${sel.id}">Enregistrer le compte rendu</button>`}</section>
+  <section class="card flush"><div class="hd" style="padding:16px 20px"><h2>Actions à mener</h2>${ro ? '' : `<button class="btn sm" data-a="newAction" data-id="${sel.id}">${ic('plus', 14)}Action</button>`}</div>
+    ${acts.length ? `<div class="scroll"><table class="t"><thead><tr><th>Action</th><th>Responsable</th><th>Échéance</th><th>Tâche</th></tr></thead><tbody>${acts.map(a => { const t = a.tacheId && tasksOf(d).find(x => x.id === a.tacheId); return `<tr class="click" ${ro ? '' : `data-a="editAction" data-r="${sel.id}" data-id="${a.id}"`}><td>${esc(a.texte)}</td><td>${esc(pname(a.respId))}</td><td>${fmtD(a.echeance)}</td><td>${t ? `<span class="chip" style="background:${t.statut === 'termine' ? '#E3F4EA;color:#067647' : '#EEF0F8;color:#1C1C68'}">${STATUTS[t.statut]}</span>` : a.tacheId ? '<span class="muted">supprimée</span>' : '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table></div>` : `<div style="padding:0 20px 20px">${empty('Aucune action. Chaque action peut devenir une tâche du projet.')}</div>`}</section>
+  </div></div>`;
+}
+
+function tDocuments(p) {
+  const docs = S.docs[p.key], ro = !canEdit(p);
+  if (!docs) { loadDocs(p.key); return `<section class="card">${empty('Chargement des documents…')}</section>`; }
+  const groups = {};
+  docs.forEach(f => { (groups[f.dossier || 'Racine'] = groups[f.dossier || 'Racine'] || []).push(f); });
+  const size = n => n > 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round(n / 1e3)) + ' Ko';
+  return `<div class="hd"><span class="muted">${docs.length} document${docs.length > 1 ? 's' : ''} · rangés dans le dossier SharePoint du projet</span><div class="chips"><button class="btn" data-a="reloadDocs">${ic('refresh', 15)}Actualiser</button>${ro ? '' : `<button class="btn p" data-a="upload">${ic('upload', 16)}Déposer</button>`}</div></div>
+  ${Object.keys(groups).sort().map(g => `<section class="card flush"><div class="hd" style="padding:16px 20px 0"><h2>${esc(g)}</h2></div><div class="scroll"><table class="t"><thead><tr><th>Nom</th><th>Modifié le</th><th>Taille</th></tr></thead><tbody>${groups[g].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(f => `<tr><td>${f.webUrl ? `<a href="${esc(f.webUrl)}" target="_blank" rel="noopener">${esc(f.name)}</a>` : esc(f.name)}</td><td>${f.date ? fmtD(f.date.slice(0, 10)) : ''}</td><td>${size(f.size || 0)}</td></tr>`).join('')}</tbody></table></div></section>`).join('') || empty('Aucun document. Déposez le premier avec le bouton ci-dessus.')}`;
+}
+
+function tEquipe(p) {
+  const d = p.data, ro = !canEdit(p);
+  const rows = [d.piloteId ? { personId: d.piloteId, role: 'Pilote', pilote: true } : null, ...(d.equipe || []).filter(m => m.personId !== d.piloteId)].filter(Boolean);
+  return `<section class="card flush"><div class="hd" style="padding:16px 20px"><h2>Équipe projet · ${rows.length}</h2>${ro ? '' : `<button class="btn p sm" data-a="newMembre">${ic('plus', 14)}Ajouter un membre</button>`}</div>
+  <div class="scroll"><table class="t"><thead><tr><th>Nom</th><th>Rôle</th><th>Tâches ouvertes</th><th></th></tr></thead><tbody>${rows.map(m => `<tr><td><span style="display:flex;align-items:center;gap:10px">${av(m.personId, 30)}<b>${esc(pname(m.personId) || 'Personne retirée')}</b></span></td><td>${esc(m.role || 'membre')}</td><td>${tasksOf(d).filter(t => t.respId === m.personId && t.statut !== 'termine').length}</td><td style="text-align:right">${m.pilote || ro ? '' : `<button class="btn sm d" data-a="removeMembre" data-id="${m.personId}">Retirer</button>`}</td></tr>`).join('')}</tbody></table></div></section>
+  <p class="muted" style="margin:0;font-size:13px">Le pilote se change dans « Modifier » en haut du projet. Les personnes se créent dans l'<a href="#/personnes">annuaire</a>.</p>`;
+}
+
+function tFinances(p) {
+  const d = p.data, ro = !canEdit(p), F = d.financements || [];
+  const sum = st => F.filter(f => st.includes(f.statut)).reduce((s, f) => s + (Number(f.montant) || 0), 0);
+  const vis = Number(d.financementsVises) || F.reduce((s, f) => s + (Number(f.montant) || 0), 0);
+  const stc = { adeposer: '#F2F4F7;color:#344054', depose: '#FEF3DC;color:#93370D', accorde: '#E3F4EA;color:#067647', verse: '#E0F2F1;color:#0F766E', refuse: '#FDECEA;color:#B42318' };
+  return `<div class="grid4">
+    ${kpi('layers', eur(vis), 'financements visés')}
+    ${kpi('check', eur(sum(['accorde', 'verse'])), 'accordés', '#067647', '#E3F4EA', vis ? Math.min(100, Math.round(sum(['accorde', 'verse']) * 100 / vis)) : null)}
+    ${kpi('clock', eur(sum(['depose'])), 'demandés, en attente de réponse', '#93370D', '#FEF3DC')}
+    <div class="kpi"><span class="ic" style="background:#E8E8F3;color:#1C1C68">${ic('file', 20)}</span><div><b style="color:#1C1C68">${eur(d.depensesEngagees)}</b><span>dépenses engagées${d.budgetDepenses ? ' sur ' + eur(d.budgetDepenses) : ''}</span></div>${ro ? '' : '<button class="btn sm" data-a="editDepenses">Mettre à jour</button>'}</div>
+  </div>
+  <section class="card flush"><div class="hd" style="padding:16px 20px"><h2>Plan de financement</h2>${ro ? '' : `<button class="btn p sm" data-a="newFin">${ic('plus', 14)}Financement</button>`}</div>
+  ${F.length ? `<div class="scroll"><table class="t"><thead><tr><th>Financeur</th><th>Nature</th><th>Montant</th><th>Dépôt</th><th>Statut</th></tr></thead><tbody>${F.map(f => `<tr class="click" ${ro ? '' : `data-a="editFin" data-id="${f.id}"`}><td><b>${esc(f.financeur)}</b>${f.note ? `<br><small class="muted">${esc(f.note)}</small>` : ''}</td><td>${esc(f.nature)}</td><td>${eur(f.montant)}</td><td>${fmtD(f.depot)}</td><td><span class="chip" style="background:${stc[f.statut] || stc.adeposer}">${FIN_STATUTS[f.statut] || ''}</span></td></tr>`).join('')}</tbody><tfoot><tr><td>Total</td><td></td><td>${eur(F.reduce((s, f) => s + (Number(f.montant) || 0), 0))}</td><td></td><td></td></tr></tfoot></table></div>` : `<div style="padding:0 20px 20px">${empty('Aucun financement enregistré.')}</div>`}</section>`;
+}
+
+function tPartenaires(p) {
+  const d = p.data, ro = !canEdit(p), P = d.partenaires || [];
+  return `<div class="hd"><span class="muted">${P.length} partenaire${P.length > 1 ? 's' : ''}</span>${ro ? '' : `<button class="btn p" data-a="newPart">${ic('plus', 16)}Partenaire</button>`}</div>
+  ${P.length ? `<div class="grid3">${P.map(x => `<section class="card" style="gap:6px;font-size:13.5px;${ro ? '' : 'cursor:pointer'}" ${ro ? '' : `data-a="editPart" data-id="${x.id}"`}><span class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase">${esc(x.type)}</span><b style="font-size:15px;color:#1C1C68">${esc(x.nom)}</b>${x.contact ? `<span>${esc(x.contact)}</span>` : ''}${x.tel ? `<a href="tel:${esc(x.tel)}">${esc(x.tel)}</a>` : ''}${x.email ? `<a href="mailto:${esc(x.email)}">${esc(x.email)}</a>` : ''}${x.note ? `<span class="muted">${esc(x.note)}</span>` : ''}</section>`).join('')}</div>` : empty('Aucun partenaire enregistré.')}`;
+}
+
+function vProjet() {
+  const p = S.projects.get(S.route.key);
+  if (!p) return shell(empty('Projet introuvable. Il a peut-être été déplacé dans SharePoint. <a href="#/">Retour au tableau de bord</a>'), '');
+  const tab = S.route.tab;
+  const body = { bord: tBord, planning: tPlanning, taches: tTaches, reunions: tReunions, documents: tDocuments, equipe: tEquipe, finances: tFinances, partenaires: tPartenaires, historique: x => `<section class="card"><h2>Historique des modifications</h2>${histList(x.data, 200)}</section>` }[tab] || tBord;
+  const labels = { bord: '', planning: 'Rétroplanning', taches: 'Tâches', reunions: 'Réunions', documents: 'Documents', equipe: 'Équipe', finances: 'Finances', partenaires: 'Partenaires', historique: 'Historique' };
+  const crumb = `<a href="#/">Tableau de bord</a> › ${esc(p.data.pole || '')} › ${labels[tab] ? `<a href="#/projet/${p.key}">${esc(p.data.nom)}</a> › <b>${labels[tab]}</b>` : `<b>${esc(p.data.nom)}</b>`}`;
+  return shell(pHeader(p, tab) + body(p), crumb);
+}
+
+/* ---------- Synthèse CA ---------- */
+function syntheseData() {
+  const ps = activeProjects().filter(p => p.data.inclureCA !== false);
+  const ech = [];
+  const lim = addDays(today(), 60);
+  ps.forEach(p => {
+    tasksOf(p.data).filter(t => t.statut !== 'termine' && t.echeance && t.echeance <= lim).forEach(t => ech.push({ date: t.echeance, p: p.data.nom, l: t.titre }));
+    (p.data.jalons || []).filter(j => j.date >= today() && j.date <= lim).forEach(j => ech.push({ date: j.date, p: p.data.nom, l: j.nom }));
+  });
+  ech.sort(byDate('date'));
+  return { ps, ech };
+}
+
+function vSynthese() {
+  const { ps, ech } = syntheseData();
+  const ca = S.ann.reglages.prochainCA || '';
+  const cnt = k => ps.filter(p => (p.data.meteo || 'ok') === k).length;
+  return shell(`<div class="pagehd"><div><h1>Synthèse pour le CA</h1><p>État d'avancement des projets cochés « Inclure dans la synthèse CA ».</p></div>
+  <div class="chips"><label class="muted" style="display:flex;align-items:center;gap:8px;font-weight:700">Date du CA <input type="date" id="cadate" value="${esc(ca)}" style="min-height:40px;border:1px solid #D0D5DD;border-radius:10px;padding:0 10px"></label><button class="btn p" data-a="print">${ic('print', 16)}Imprimer / PDF</button></div></div>
+  <div class="grid4">${kpi('layers', ps.length, 'projets suivis')}${kpi('sun', cnt('ok'), 'en bonne voie', '#067647', '#E3F4EA')}${kpi('cloud', cnt('watch'), 'à surveiller', '#93370D', '#FEF3DC')}${kpi('storm', cnt('late'), 'en retard', '#B42318', '#FDECEA')}</div>
+  <section class="card flush"><div class="scroll"><table class="t"><thead><tr><th>Projet · pilote</th><th>Météo</th><th>Avancement</th><th>Faits marquants</th><th>Points d'attention</th></tr></thead><tbody>
+  ${ps.map(p => { const d = p.data, pr = progress(d); return `<tr class="click" data-a="goP" data-k="${p.key}"><td><b>${esc(d.nom)}</b><br><small class="muted">${esc(pname(d.piloteId) || 'Pilote à désigner')}${d.cible ? ' · ' + esc(d.libelleCible || 'cible') + ' ' + fmtD(d.cible) : ''}</small></td><td>${meteoChip(d.meteo)}</td><td>${pr.done}/${pr.total} tâches<br><small class="muted">${pr.pct} %</small></td><td style="white-space:pre-line">${esc(d.faitsMarquants || '—')}</td><td style="white-space:pre-line">${esc(d.pointsAttention || '—')}</td></tr>`; }).join('') || `<tr><td colspan="5">${empty('Aucun projet inclus.')}</td></tr>`}
+  </tbody></table></div></section>
+  <section class="card"><h2>Prochaines échéances (60 jours)</h2>${ech.slice(0, 15).map(e => `<div class="row">${dateBox(e.date, e.date < today())}<span class="t"><b>${esc(e.l)}</b><small>${esc(e.p)}</small></span></div>`).join('') || empty('Aucune échéance dans les 60 prochains jours.')}</section>
+  <p class="muted" style="margin:0;font-size:13px">Pour mettre à jour un projet, ouvrez-le et remplissez son « Point d'avancement ». Pour obtenir un PDF, choisissez « Enregistrer au format PDF » dans la fenêtre d'impression.</p>`, '<b>Synthèse CA</b>');
+}
+
+function buildPrint() {
+  const { ps, ech } = syntheseData();
+  const ca = S.ann.reglages.prochainCA;
+  let el = document.getElementById('print');
+  if (!el) { el = document.createElement('div'); el.id = 'print'; document.body.appendChild(el); }
+  const M = { ok: ['En bonne voie', '#067647'], watch: ['À surveiller', '#93370D'], late: ['En retard', '#B42318'] };
+  el.innerHTML = `<div class="ph"><div><div style="font-family:Montserrat;font-weight:800;font-size:18pt;color:#1C1C68">ASSDCA</div><div style="font-size:9pt;color:#475467">Association de Sauvetage et de Secourisme Dieppe Côte d'Albâtre<br><i>Secourir, Aider, Protéger</i></div></div><img src="logo.png" alt="" style="width:70px;height:70px"></div>
+  <h1 style="font-family:Montserrat;color:#1C1C68">État d'avancement des projets</h1>
+  <div style="color:#475467;margin-bottom:12px">${ca ? 'Conseil d\'administration du ' + esc(fmtLong(ca)) + ' · ' : ''}document établi le ${fmtD(today())}</div>
+  <table><thead><tr><th style="width:24%">Projet · pilote</th><th style="width:12%">Météo</th><th style="width:12%">Avancement</th><th>Faits marquants</th><th style="width:22%">Points d'attention</th></tr></thead><tbody>
+  ${ps.map(p => { const d = p.data, pr = progress(d), m = M[d.meteo || 'ok']; return `<tr><td><b>${esc(d.nom)}</b><br>${esc(pname(d.piloteId))}${d.cible ? '<br>' + esc(d.libelleCible || 'cible') + ' ' + fmtD(d.cible) : ''}</td><td style="color:${m[1]};font-weight:700">${m[0]}</td><td>${pr.done}/${pr.total} tâches<br>${pr.pct} %</td><td style="white-space:pre-line">${esc(d.faitsMarquants || '—')}</td><td style="white-space:pre-line">${esc(d.pointsAttention || '—')}</td></tr>`; }).join('')}
+  </tbody></table>
+  ${ech.length ? `<h2 style="font-family:Montserrat;color:#1C1C68;font-size:12pt;text-transform:uppercase;margin:18px 0 6px">Prochaines échéances</h2>${ech.slice(0, 12).map(e => `<div style="padding:2px 0">${fmtD(e.date)} · ${esc(e.p)} · ${esc(e.l)}</div>`).join('')}` : ''}
+  <div class="foot"><span>ASSDCA · 8 rue Léon Rogé, 76200 Dieppe · SIRET 792 667 743 00035</span><span>Agrément sécurité civile n° 76D-2014-03-ADSC</span></div>`;
+}
+
+/* ---------- Recherche ---------- */
+function search(q) {
+  const box = document.getElementById('sres');
+  if (!box) return;
+  q = q.trim().toLowerCase();
+  if (q.length < 2) { box.hidden = true; return; }
+  const res = [];
+  allProjects().forEach(p => { if (p.data.nom.toLowerCase().includes(q)) res.push(`<a href="#/projet/${p.key}"><b>${esc(p.data.nom)}</b><small>Projet · ${esc(p.data.pole || '')}</small></a>`); });
+  allTasks(t => t.titre.toLowerCase().includes(q)).slice(0, 8).forEach(({ t, p }) => res.push(`<a href="#/projet/${p.key}/taches">${esc(t.titre)}<small>Tâche · ${esc(p.data.nom)}</small></a>`));
+  persons().filter(x => x.nom.toLowerCase().includes(q)).slice(0, 5).forEach(x => res.push(`<a href="#/personnes" data-a="selPerson" data-id="${x.id}">${esc(x.nom)}<small>Personne</small></a>`));
+  box.innerHTML = res.join('') || '<span class="muted" style="padding:8px 10px;display:block">Aucun résultat</span>';
+  box.hidden = false;
+}
+
+/* ---------- Rendu ---------- */
+function render() {
+  const app = document.getElementById('app');
+  if (!S.loaded) return;
+  const active = document.activeElement;
+  const keep = active && active.id && ['q', 'faits', 'attention', 'cr'].includes(active.id) ? { id: active.id, v: active.value, s: active.selectionStart } : null;
+  const saved = {};
+  ['faits', 'attention', 'cr'].forEach(id => { const el = document.getElementById(id); if (el && el.dataset.dirty) saved[id] = el.value; });
+  const views = { home: vHome, projets: vProjets, 'mes-taches': vMesTaches, taches: vTaches, reunions: vReunions, personnes: vPersonnes, synthese: vSynthese, nouveau: vNouveau, projet: vProjet };
+  app.innerHTML = (views[S.route.name] || vHome)();
+  Object.entries(saved).forEach(([id, v]) => { const el = document.getElementById(id); if (el) { el.value = v; el.dataset.dirty = '1'; } });
+  if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) { /* champ sans sélection */ } } }
+}
+
+/* ---------- Actions ---------- */
+const K = () => S.route.key;
+const P = () => S.projects.get(K());
+const A = {
+  logout: () => store.logout(),
+  resetDemo: () => { if (confirm('Effacer toutes les données de démonstration de ce navigateur ?')) { localStorage.removeItem(DemoStore.KEY); location.hash = '#/'; location.reload(); } },
+  fpole: el => { S.filt.pole = el.dataset.v; render(); },
+  quickTask: () => taskForm(S.route.name === 'projet' ? K() : null, null, S.route.name === 'projet' ? {} : { respId: S.meId }),
+  newTask: el => taskForm(K(), null, { lotId: el.dataset.lot || '' }),
+  editTask: el => { const p = S.projects.get(el.dataset.k); const t = tasksOf(p.data).find(x => x.id === el.dataset.t); if (!canEdit(p)) { toast(`${p.data.verrou.nom} modifie ce projet : lecture seule.`, true); return; } taskForm(p.key, t); },
+  editProject: () => editProject(K()),
+  newLot: () => lotForm(K()),
+  editLot: el => lotForm(K(), (P().data.lots || []).find(l => l.id === el.dataset.id)),
+  newJalon: () => jalonForm(K()),
+  editJalon: el => jalonForm(K(), (P().data.jalons || []).find(j => j.id === el.dataset.id)),
+  newReunion: () => reunionForm(K()),
+  newReunionGlobal: () => openForm({ title: 'Pour quel projet ?', fields: [{ n: 'k', l: 'Projet', t: 'select', o: activeProjects().map(p => [p.key, p.data.nom]), full: true }], submit: 'Continuer', onSubmit: v => { go(`#/projet/${v.k}/reunions`); setTimeout(() => reunionForm(v.k), 50); } }),
+  editReunion: el => reunionForm(K(), P().data.reunions.find(r => r.id === el.dataset.id)),
+  saveCR: el => { const v = document.getElementById('cr').value; act(() => mutateProject(K(), d => { d.reunions.find(r => r.id === el.dataset.id).pointsAbordes = v; }, 'a saisi le compte rendu d\'une réunion'), 'Compte rendu enregistré'); },
+  newAction: el => actionForm(K(), el.dataset.id),
+  editAction: el => actionForm(K(), el.dataset.r, P().data.reunions.find(r => r.id === el.dataset.r).actions.find(a => a.id === el.dataset.id)),
+  meteo: el => act(() => mutateProject(K(), d => { d.meteo = el.dataset.v; }, `a indiqué la météo « ${METEO[el.dataset.v][0]} »`)),
+  savePoint: () => { const f = document.getElementById('faits').value, a = document.getElementById('attention').value; act(() => mutateProject(K(), d => { d.faitsMarquants = f; d.pointsAttention = a; d.pointMaj = today(); }, 'a mis à jour le point d\'avancement'), 'Point d\'avancement enregistré'); },
+  upload: () => uploadForm(K()),
+  reloadDocs: () => { delete S.docs[K()]; render(); },
+  newMembre: () => membreForm(K()),
+  removeMembre: el => { if (confirm('Retirer cette personne de l\'équipe ?')) act(() => mutateProject(K(), d => { d.equipe = (d.equipe || []).filter(m => m.personId !== el.dataset.id); }, `a retiré ${pname(el.dataset.id)} de l'équipe`)); },
+  newFin: () => financementForm(K()),
+  editFin: el => financementForm(K(), P().data.financements.find(f => f.id === el.dataset.id)),
+  editDepenses: () => openForm({ title: 'Dépenses engagées', fields: [{ n: 'depensesEngagees', l: 'Montant engagé (€)', t: 'number', full: true }], values: P().data, onSubmit: v => act(() => mutateProject(K(), d => { d.depensesEngagees = v.depensesEngagees; }, 'a mis à jour les dépenses engagées')) }),
+  newPart: () => partenaireForm(K()),
+  editPart: el => partenaireForm(K(), P().data.partenaires.find(x => x.id === el.dataset.id)),
+  newPerson: () => personForm(),
+  editPerson: el => personForm(person(el.dataset.id)),
+  selPerson: el => { S.route.sel = el.dataset.id; if (S.route.name !== 'personnes') go('#/personnes'); setTimeout(() => { S.route.sel = el.dataset.id; render(); }, 0); },
+  refreshP: () => refreshProject(K()).then(render),
+  goP: el => go(`#/projet/${el.dataset.k}`),
+  print: () => { buildPrint(); setTimeout(() => window.print(), 300); }
+};
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-a]');
+  if (!el || el.disabled) return;
+  if (el.tagName === 'A' && el.dataset.a !== 'selPerson') return;
+  if (el.closest('input[type=checkbox]')) return;
+  e.preventDefault();
+  const fn = A[el.dataset.a];
+  if (fn) fn(el, e);
+});
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.dataset.chg === 'toggleTask') toggleTask(el.dataset.k, el.dataset.t, el.checked);
+  if (el.classList.contains('fsel')) { S.filt[el.dataset.f] = el.value; render(); }
+  if (el.id === 'cadate') act(() => mutateAnn(a => { a.reglages.prochainCA = el.value; }), 'Date du CA enregistrée');
+  if (el.name === 'modele' && el.form && el.form.id === 'newp') el.form.elements.lots.value = MODELES[el.value].join('\n');
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'q') search(e.target.value);
+  if (['faits', 'attention', 'cr'].includes(e.target.id)) e.target.dataset.dirty = '1';
+});
+document.addEventListener('submit', e => { if (e.target.id === 'newp') { e.preventDefault(); createProject(e.target); } });
+document.addEventListener('focusout', e => { if (e.target.id === 'q') setTimeout(() => { const b = document.getElementById('sres'); if (b) b.hidden = true; }, 200); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.getElementById('modal-root').innerHTML = ''; });
+
+// Glisser-déposer des tâches entre colonnes
+document.addEventListener('dragstart', e => { const c = e.target.closest && e.target.closest('[data-drag]'); if (c) e.dataTransfer.setData('text/plain', c.dataset.drag); });
+document.addEventListener('dragover', e => { const col = e.target.closest && e.target.closest('[data-drop]'); if (col) { e.preventDefault(); col.classList.add('over'); } });
+document.addEventListener('dragleave', e => { const col = e.target.closest && e.target.closest('[data-drop]'); if (col) col.classList.remove('over'); });
+document.addEventListener('drop', e => {
+  const col = e.target.closest && e.target.closest('[data-drop]');
+  if (!col) return;
+  e.preventDefault();
+  const [key, tid] = e.dataTransfer.getData('text/plain').split('|');
+  const st = col.dataset.drop;
+  if (key && tid) act(() => mutateProject(key, d => { const t = d.taches.find(x => x.id === tid); t.statut = st; t.termineLe = st === 'termine' ? today() : ''; }, `a passé une tâche à « ${STATUTS[st]} »`));
+});
+
+// Actualisation automatique (verrous et modifications des autres)
+setInterval(async () => {
+  if (document.hidden || !S.loaded || document.getElementById('modal-root').innerHTML) return;
+  if (document.activeElement && ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+  try {
+    const list = await store.listProjects();
+    let changed = false;
+    list.forEach(p => { const c = S.projects.get(p.key); if (!c || c.etag !== p.etag) { S.projects.set(p.key, p); changed = true; } });
+    if (changed) render();
+  } catch (e) { /* hors ligne */ }
+}, 90000);
+window.addEventListener('pagehide', () => { if (S.route.name === 'projet') releaseLock(S.route.key); });
+
+/* ---------- Écrans d'accueil ---------- */
+function loginScreen(err) {
+  const li = (i, t, d) => `<div class="li"><span class="ic">${ic(i)}</span><span><b>${t}</b><br><span class="muted">${d}</span></span></div>`;
+  document.getElementById('app').innerHTML = `<div class="login"><div class="box">
+    <div class="a"><img src="logo.png" alt="Logo ASSDCA"><div><h1 style="font-size:28px;font-weight:800">Suivi des projets</h1><p class="muted" style="font-size:15px">Connectez-vous avec votre compte Microsoft 365 de l'ASSDCA.</p></div>
+    ${err ? `<p style="color:#B42318;font-size:14px;margin:0">${esc(err)}</p>` : ''}
+    <button class="btn p" id="login" style="width:100%;max-width:340px;min-height:54px;font-size:16px">Se connecter avec Microsoft 365</button>
+    <span class="muted" style="font-size:13px">Un accès manquant ? Contactez le président de l'association.</span></div>
+    <div class="b">${li('users', 'Votre compte, vos droits', 'Chacun se connecte avec son compte. Les droits du dossier SharePoint s’appliquent : consultation ou modification.')}${li('folder', 'Les données restent chez nous', 'Tout est enregistré dans le dossier SharePoint de l’association. Rien n’est stocké ailleurs.')}${li('check', 'Partout', 'Ordinateur, tablette ou téléphone : ajoutez l’application à votre écran d’accueil.')}${li('alert', 'Sans conflit', 'Un projet modifié par quelqu’un d’autre est signalé, et rien n’est écrasé.')}</div>
+  </div></div>`;
+  document.getElementById('login').onclick = () => store.login();
+}
+
+function fatal(msg) {
+  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p><button class="btn p" onclick="location.reload()">Réessayer</button>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
+  const lo = document.getElementById('lo'); if (lo) lo.onclick = () => store.logout();
+}
+
+/* ---------- Démarrage ---------- */
+async function start() {
+  S.route = parseRoute();
+  try {
+    S.user = await store.init();
+    if (!S.user) { loginScreen(); return; }
+    await loadAll();
+    if (S.route.name === 'projet') refreshProject(S.route.key);
+    render();
+  } catch (e) {
+    console.error(e);
+    if (e && e.errorCode) { loginScreen('La connexion a échoué. Réessayez.'); return; }
+    fatal(e && e.code === 403 ? 'Votre compte n\'a pas accès au dossier SharePoint des projets. Demandez au président de vous donner l\'accès.' : e && e.code === 404 ? 'Le dossier SharePoint indiqué dans config.js est introuvable.' : (e && e.msg) || 'Erreur inattendue.');
+  }
+}
+start();
+})();
