@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 20;
+const APP_VERSION = 21;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -127,6 +127,9 @@ const DemoStore = {
   async setRole(id, role, item) { const db = this.db(); const a = ((db.acc || {})[item || 'root'] || []).find(x => x.id === id); if (a) a.roles = [role]; this.put(db); },
   async revoke(id, item) { const db = this.db(); const k = item || 'root'; db.acc[k] = ((db.acc || {})[k] || []).filter(x => x.id !== id); this.put(db); },
   async getPhoto() { return null; },
+  async syncCalendar() { throw { code: 'demo' }; },
+  async writeRecaps(files) { const db = this.db(); db.recaps = files; this.put(db); },
+  async monthlyBackup() { return false; },
   async searchUsers(q) { return persons().filter(p => p.nom.toLowerCase().includes(q.toLowerCase())).map(p => ({ nom: p.nom, email: p.email || '', fonction: p.fonction || '' })); }
 };
 
@@ -147,9 +150,36 @@ const GraphStore = {
     if (!r.ok) return null;
     return URL.createObjectURL(await r.blob());
   },
+  async syncCalendar(items, quiet) {
+    const o = { scopes: ['Calendars.ReadWrite'], quiet };
+    const J = { 'Content-Type': 'application/json' };
+    let cal = (await this.gf('/me/calendars?$top=100&$select=id,name', o)).value.find(c => c.name === 'Projets ASSDCA');
+    if (!cal) cal = await this.gf('/me/calendars', Object.assign({ method: 'POST', headers: J, body: JSON.stringify({ name: 'Projets ASSDCA', color: 'lightBlue' }) }, o));
+    const ev = await this.gf(`/me/calendars/${cal.id}/events?$top=500&$select=id`, o);
+    for (const e of ev.value) await this.gf(`/me/events/${e.id}`, Object.assign({ method: 'DELETE' }, o));
+    for (const it of items) await this.gf(`/me/calendars/${cal.id}/events`, Object.assign({ method: 'POST', headers: J, body: JSON.stringify(it) }, o));
+    return items.length;
+  },
+  async writeRecaps(files) {
+    if (!this.rootId) return;
+    const dir = await this.ensureFolder(this.rootId, 'Recapitulatifs');
+    const kids = (await this.gf(`/drives/${this.driveId}/items/${dir.id}/children?$select=id,name&$top=999`)).value;
+    const want = new Set(files.map(f => f.name));
+    for (const f of files) await this.gf(`/drives/${this.driveId}/items/${dir.id}:/${this.enc(f.name)}:/content`, { method: 'PUT', headers: { 'Content-Type': 'text/html; charset=utf-8' }, body: f.html });
+    for (const k of kids) if (!want.has(k.name)) await this.gf(`/drives/${this.driveId}/items/${k.id}`, { method: 'DELETE' });
+  },
+  async monthlyBackup(snapshot) {
+    if (!this.rootId) return false;
+    const dir = await this.ensureFolder(this.rootId, 'Sauvegardes');
+    const name = `sauvegarde-${today().slice(0, 7)}.json`;
+    const ex = await this.gf(`/drives/${this.driveId}/items/${dir.id}:/${name}`, { nullOn404: true });
+    if (ex) return false;
+    await this.gf(`/drives/${this.driveId}/items/${dir.id}:/${name}:/content`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
+    return true;
+  },
   enablePhotos() { return this.app.acquireTokenRedirect({ scopes: ['User.ReadBasic.All'], account: this.account }); },
   async gf(path, opt = {}) {
-    const tok = await this.token(opt.scopes);
+    const tok = await this.token(opt.scopes, opt.quiet);
     const headers = Object.assign({ Authorization: 'Bearer ' + tok }, opt.headers || {});
     const r = await fetch(path.startsWith('http') ? path : G + path, { method: opt.method || 'GET', headers, body: opt.body });
     if (r.status === 404 && opt.nullOn404) return null;
@@ -407,7 +437,7 @@ async function mutateProject(key, fn, action, opts = {}) {
       d.historique = d.historique.slice(0, 200);
       d.majLe = new Date().toISOString(); d.majPar = S.user.nom;
     }
-    try { const etag = await store.saveProject(key, d, cur.etag); S.projects.set(key, { key, data: d, etag }); return d; }
+    try { const etag = await store.saveProject(key, d, cur.etag); S.projects.set(key, { key, data: d, etag }); if (action) scheduleRecap(); return d; }
     catch (e) { if (e.code !== 412) throw e; }
   }
   throw { code: 412, msg: 'Le projet a été modifié en même temps par quelqu\'un d\'autre. Réessayez.' };
@@ -445,9 +475,18 @@ function parseRoute() {
   if (r.name === 'personne') r.id = h[1];
   return r;
 }
+const SEEN = {
+  key: () => 'assdca_vu_' + (S.user ? S.user.email : ''),
+  all() { try { return JSON.parse(localStorage.getItem(this.key())) || {}; } catch (e) { return {}; } },
+  mark(k) { const a = this.all(); a[k] = new Date().toISOString(); try { localStorage.setItem(this.key(), JSON.stringify(a)); } catch (e) { /* stockage indisponible */ } }
+};
+S.prevSeen = {};
+const isNew = p => { const v = SEEN.all()[p.key]; return !!(v && p.data.majLe && p.data.majLe > v && p.data.majPar !== S.user.nom); };
+function enterProject(k) { if (!(k in S.prevSeen)) S.prevSeen[k] = SEEN.all()[k] || null; SEEN.mark(k); }
 window.addEventListener('hashchange', () => {
   const prev = S.route;
   S.route = parseRoute();
+  if (S.route.name === 'projet' && S.route.key !== prev.key) { delete S.prevSeen[S.route.key]; enterProject(S.route.key); }
   if (prev.name === 'projet' && (S.route.name !== 'projet' || S.route.key !== prev.key)) releaseLock(prev.key);
   if (S.route.name === 'projet') refreshProject(S.route.key);
   render(); window.scrollTo(0, 0);
@@ -493,6 +532,7 @@ function openForm({ title, fields, values = {}, submit = 'Enregistrer', onSubmit
     if (x.t === 'select') return `<label${cls}>${esc(x.l)}<select name="${x.n}"${req}>${x.html || opts(x.o, v)}</select></label>`;
     if (x.t === 'multi') return `<label${cls}>${esc(x.l)}<select name="${x.n}" multiple>${x.o.map(([a, b]) => `<option value="${esc(a)}"${(v || []).includes(a) ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select><small class="muted" style="font-weight:400">Ctrl (ou Cmd) + clic pour en choisir plusieurs.</small></label>`;
     if (x.t === 'checkbox') return `<label class="cb${x.full ? ' full' : ''}"><input type="checkbox" name="${x.n}" class="check"${v ? ' checked' : ''}>${esc(x.l)}</label>`;
+    if (x.t === 'checklist') return `<div class="full" style="display:flex;flex-direction:column;gap:6px"><b style="font-size:13px">${esc(x.l)}</b>${(v || []).map(it => `<label class="cb" style="font-weight:400;display:flex;align-items:center;gap:10px"><input type="checkbox" class="check" data-clid="${esc(it.id)}"${it.fait ? ' checked' : ''}><span style="flex:1">${esc(it.texte)}</span><button type="button" class="btn sm" data-clrm aria-label="Retirer cet élément" style="min-height:30px;padding:0 8px">×</button></label>`).join('')}<textarea name="${x.n}_new" rows="2" placeholder="Ajouter des éléments, un par ligne" style="min-height:44px;border:1px solid #D0D5DD;border-radius:10px;padding:10px 12px"></textarea></div>`;
     if (x.t === 'file') return `<label${cls}>${esc(x.l)}<input type="file" name="${x.n}"${x.multiple ? ' multiple' : ''}${req}></label>`;
     return `<label${cls}>${esc(x.l)}<input type="${x.t || 'text'}" name="${x.n}" value="${esc(v)}" placeholder="${esc(x.ph || '')}"${x.step ? ` step="${x.step}"` : ''}${req}></label>`;
   }).join('');
@@ -502,6 +542,7 @@ function openForm({ title, fields, values = {}, submit = 'Enregistrer', onSubmit
   const close = () => { root.innerHTML = ''; };
   root.querySelector('.ovl').addEventListener('mousedown', e => { if (e.target.dataset.close) close(); });
   root.querySelector('[data-cancel]').onclick = close;
+  form.addEventListener('click', e => { const rm = e.target.closest('[data-clrm]'); if (rm) rm.closest('label').remove(); });
   if (onDelete) root.querySelector('[data-del]').onclick = async () => { if (confirm('Confirmer la suppression ?')) { close(); await onDelete(); } };
   form.onsubmit = async e => {
     e.preventDefault();
@@ -511,6 +552,11 @@ function openForm({ title, fields, values = {}, submit = 'Enregistrer', onSubmit
       if (x.t === 'checkbox') vals[x.n] = el.checked;
       else if (x.t === 'multi') vals[x.n] = [...el.selectedOptions].map(o => o.value);
       else if (x.t === 'file') vals[x.n] = [...el.files];
+      else if (x.t === 'checklist') {
+        vals[x.n] = [...form.querySelectorAll('[data-clid]')].map(cb => ({ id: cb.dataset.clid, texte: cb.nextElementSibling.textContent, fait: cb.checked }))
+          .concat(form.elements[x.n + '_new'].value.split('\n').map(t => t.trim()).filter(Boolean).map(t => ({ id: uid(), texte: t, fait: false })));
+        continue;
+      }
       else if (x.t === 'number') vals[x.n] = el.value === '' ? '' : Number(el.value);
       else vals[x.n] = el.value.trim();
       if (x.req && (vals[x.n] === '' || (Array.isArray(vals[x.n]) && !vals[x.n].length))) { el.focus(); toast(`« ${x.l} » est obligatoire.`, true); return; }
@@ -537,6 +583,7 @@ function taskForm(key, task, preset = {}) {
     { n: 'echeance', l: 'Échéance', t: 'date' },
     { n: 'respId', l: 'Responsable', t: 'select', html: personOpts(task ? task.respId : (preset.respId != null ? preset.respId : S.meId)) },
     { n: 'statut', l: 'Statut', t: 'select', o: Object.entries(STATUTS) },
+    { n: 'checklist', l: 'Liste de contrôle', t: 'checklist', full: true },
     { n: 'bloque', l: 'Bloquée par (facultatif)', full: true, ph: 'un partenaire, un fournisseur…' },
     { n: 'note', l: 'Note', t: 'textarea', full: true, rows: 2 }
   ];
@@ -548,7 +595,7 @@ function taskForm(key, task, preset = {}) {
     onSubmit: v => act(() => mutateProject(global ? v.key : pk, d => {
       d.taches = d.taches || [];
       if (task) { const t = d.taches.find(x => x.id === task.id); Object.assign(t, v); delete t.key; if (v.statut === 'termine' && !t.termineLe) t.termineLe = today(); if (v.statut !== 'termine') t.termineLe = ''; }
-      else d.taches.push({ id: uid(), titre: v.titre, lotId: v.lotId, echeance: v.echeance, respId: v.respId, statut: v.statut, bloque: v.bloque, note: v.note, creeLe: today(), termineLe: v.statut === 'termine' ? today() : '' });
+      else d.taches.push({ id: uid(), titre: v.titre, lotId: v.lotId, echeance: v.echeance, respId: v.respId, statut: v.statut, bloque: v.bloque, note: v.note, checklist: v.checklist, creeLe: today(), termineLe: v.statut === 'termine' ? today() : '' });
     }, task ? `a modifié la tâche « ${v.titre} »` : `a ajouté la tâche « ${v.titre} »`), task ? 'Tâche enregistrée' : 'Tâche ajoutée'),
     onDelete: task ? () => act(() => mutateProject(pk, d => { d.taches = d.taches.filter(x => x.id !== task.id); }, `a supprimé la tâche « ${task.titre} »`), 'Tâche supprimée') : null
   });
@@ -583,8 +630,30 @@ function editProject(key) {
     onSubmit: v => act(async () => {
       const old = p.data.piloteId;
       await mutateProject(key, d => Object.assign(d, v), 'a modifié les informations du projet');
+      if (v.statut === 'termine' && !p.data.bilan) setTimeout(() => closeForm(key), 60);
       if (v.piloteId && v.piloteId !== old && v.piloteId !== S.meId) { const r = await shareProject(key, v.piloteId, 'write', true); if (r !== 'ok') toast('Projet enregistré.' + shareMsg(r, pname(v.piloteId)), true); }
     }, 'Projet enregistré')
+  });
+}
+
+function closeForm(key) {
+  const p = S.projects.get(key);
+  openForm({
+    title: (p.data.statut === 'termine' ? 'Bilan du projet' : 'Clôturer le projet'),
+    fields: [
+      { n: 'atteints', l: 'Objectifs atteints ?', t: 'select', o: [['oui', 'Oui'], ['partiel', 'En partie'], ['non', 'Non']] },
+      { n: 'dateCloture', l: 'Date de clôture', t: 'date' },
+      { n: 'reussites', l: 'Ce qui a bien fonctionné', t: 'textarea', full: true, rows: 3 },
+      { n: 'difficultes', l: 'Difficultés rencontrées', t: 'textarea', full: true, rows: 3 },
+      { n: 'enseignements', l: 'Enseignements pour les prochains projets (RETEX)', t: 'textarea', full: true, rows: 3 }
+    ],
+    values: Object.assign({ dateCloture: today(), atteints: 'oui' }, p.data.bilan || {}),
+    submit: p.data.statut === 'termine' ? 'Enregistrer le bilan' : 'Clôturer le projet',
+    onSubmit: v => act(async () => {
+      const first = p.data.statut !== 'termine';
+      await mutateProject(key, d => { d.bilan = v; d.statut = 'termine'; }, first ? 'a clôturé le projet' : 'a mis à jour le bilan du projet');
+      await releaseLock(key);
+    }, 'Bilan enregistré')
   });
 }
 
@@ -714,7 +783,8 @@ function personForm(pe) {
       { n: 'statut', l: 'Statut', t: 'select', o: [['', '—'], ...PERS_STATUTS.map(x => [x, x])] },
       { n: 'fonction', l: 'Fonction' },
       { n: 'pole', l: 'Pôle de rattachement', t: 'select', o: [['', '—'], ...Object.keys(POLES).map(x => [x, x])] },
-      { n: 'notes', l: 'Notes', t: 'textarea', full: true, rows: 2 }
+      { n: 'notes', l: 'Notes', t: 'textarea', full: true, rows: 2 },
+      { n: 'recap', l: 'Recevoir le récapitulatif hebdomadaire par e-mail', t: 'checkbox', full: true, def: true }
     ],
     values: pe || {},
     onSubmit: v => { v.email = (v.email || '').toLowerCase(); act(() => mutateAnn(a => { if (pe) Object.assign(a.personnes.find(x => x.id === pe.id), v); else a.personnes.push(Object.assign({ id: uid() }, v)); }), 'Fiche enregistrée'); },
@@ -819,7 +889,7 @@ function shell(content, crumb) {
   const nav = [['home', 'Tableau de bord', 'grid', '#/'], ['mes-taches', 'Mes tâches', 'check', '#/mes-taches'], ['taches', 'Toutes les tâches', 'layers', '#/taches'], ['reunions', 'Réunions', 'cal', '#/reunions'], ['personnes', 'Personnes', 'users', '#/personnes'], ['synthese', 'Synthèse CA', 'file', '#/synthese'], ['parametres', 'Paramètres', 'settings', '#/parametres']];
   const mine = allTasks(t => t.respId === S.meId && t.statut !== 'termine').length;
   const navH = nav.map(([n, l, i, h]) => `<a href="${h}" class="${r.name === n || (n === 'personnes' && r.name === 'personne') ? 'on' : ''}">${ic(i)}${l}${n === 'mes-taches' && mine ? `<span class="badge">${mine}</span>` : ''}</a>`).join('');
-  const plist = activeProjects().map(p => `<a href="#/projet/${p.key}" class="${r.key === p.key ? 'on' : ''}"><span class="dot" style="background:${(POLES[p.data.pole] || POLES.Direction)[2]}"></span>${esc(p.data.nom)}</a>`).join('') || '<span style="padding:0 14px;font-size:13px;color:#A9ABD6">Aucun projet</span>';
+  const plist = activeProjects().map(p => `<a href="#/projet/${p.key}" class="${r.key === p.key ? 'on' : ''}"><span class="dot" style="background:${(POLES[p.data.pole] || POLES.Direction)[2]}"></span>${esc(p.data.nom)}${isNew(p) ? '<span class="badge" style="background:#5EEAD4;color:#1C1C68" title="Modifié depuis votre dernière visite">•</span>' : ''}</a>`).join('') || '<span style="padding:0 14px;font-size:13px;color:#A9ABD6">Aucun projet</span>';
   const bn = [['home', 'Accueil', 'grid', '#/'], ['projets', 'Projets', 'layers', '#/projets'], ['mes-taches', 'Mes tâches', 'check', '#/mes-taches'], ['reunions', 'Réunions', 'cal', '#/reunions']];
   return `<div class="shell">
   <aside class="sb">
@@ -851,7 +921,7 @@ function shell(content, crumb) {
 function projectCard(p) {
   const d = p.data, pr = progress(d), col = (POLES[d.pole] || POLES.Direction)[0], nx = nextDeadline(d), late = nx && nx.date < today(), cd = countdown(d);
   return `<a class="pcard" href="#/projet/${p.key}">
-    <div class="hd">${poleChip(d.pole)}${meteoChip(d.meteo)}</div>
+    <div class="hd"><span class="chips">${poleChip(d.pole)}${isNew(p) ? `<span class="chip" style="background:#1C1C68;color:#fff">Nouveau · ${esc(d.majPar || '')}</span>` : ''}</span>${meteoChip(d.meteo)}</div>
     <div style="display:flex;flex-direction:column;gap:6px"><span class="tt">${esc(d.nom)}</span><span class="meta">${d.piloteId ? av(d.piloteId, 22) + esc(pname(d.piloteId)) : 'Pilote à désigner'}</span></div>
     <div style="display:flex;flex-direction:column;gap:6px"><div class="hd" style="font-size:13px"><span class="muted">Avancement</span><b>${pr.done}/${pr.total} tâches · ${pr.pct} %</b></div>${bar(pr.pct, col)}</div>
     <div class="ft">${nx ? `<span class="${late ? 'late' : 'muted'}" style="display:flex;gap:6px;align-items:center">${ic('clock', 14)}${fmtDs(nx.date)} · ${esc(nx.label)}</span>` : '<span class="muted">Aucune échéance</span>'}
@@ -900,7 +970,7 @@ function taskRow(t, p, showProj) {
   const lot = (p.data.lots || []).find(l => l.id === t.lotId);
   const ro = !canEdit(p);
   return `<div class="row"><input type="checkbox" class="check" data-chg="toggleTask" data-k="${p.key}" data-t="${t.id}"${t.statut === 'termine' ? ' checked' : ''}${ro ? ' disabled' : ''} aria-label="Terminée">
-    <span class="t" style="cursor:pointer" data-a="editTask" data-k="${p.key}" data-t="${t.id}"><b style="${t.statut === 'termine' ? 'text-decoration:line-through;color:#475467' : ''}">${esc(t.titre)}</b><small>${[showProj ? p.data.nom : '', lot ? lot.nom : '', t.statut !== 'afaire' && t.statut !== 'termine' ? STATUTS[t.statut] : '', t.bloque ? 'bloquée par : ' + t.bloque : ''].filter(Boolean).map(esc).join(' · ')}</small></span>
+    <span class="t" style="cursor:pointer" data-a="editTask" data-k="${p.key}" data-t="${t.id}"><b style="${t.statut === 'termine' ? 'text-decoration:line-through;color:#475467' : ''}">${esc(t.titre)}</b><small>${[showProj ? p.data.nom : '', lot ? lot.nom : '', t.statut !== 'afaire' && t.statut !== 'termine' ? STATUTS[t.statut] : '', t.bloque ? 'bloquée par : ' + t.bloque : '', (t.checklist || []).length ? `${t.checklist.filter(c => c.fait).length}/${t.checklist.length} étapes` : ''].filter(Boolean).map(esc).join(' · ')}</small></span>
     ${t.respId ? av(t.respId, 26) : ''}<span style="font-size:13px;min-width:74px;text-align:right" class="${isLate(t) ? 'late' : 'muted'}">${fmtD(t.echeance)}</span></div>`;
 }
 
@@ -915,7 +985,7 @@ function vMesTaches() {
     ['Sans échéance', open.filter(x => !x.t.echeance)],
     ['Terminées ces 14 derniers jours', mine.filter(x => x.t.statut === 'termine' && x.t.termineLe && x.t.termineLe >= addDays(today(), -14))]
   ].filter(g => g[1].length);
-  return shell(`<div class="pagehd"><div><h1>Mes tâches</h1><p>${open.length} tâche${open.length > 1 ? 's' : ''} à réaliser</p></div><button class="btn p" data-a="quickTask">${ic('plus', 16)}Nouvelle tâche</button></div>
+  return shell(`<div class="pagehd"><div><h1>Mes tâches</h1><p>${open.length} tâche${open.length > 1 ? 's' : ''} à réaliser</p></div><div class="chips"><button class="btn" data-a="syncCal">${ic('cal', 16)}${DEMO ? 'Télécharger pour Outlook (.ics)' : 'Mettre dans mon Outlook'}</button><button class="btn p" data-a="quickTask">${ic('plus', 16)}Nouvelle tâche</button></div></div>
   ${groups.map(([l, xs]) => `<section class="card"><div class="hd"><h2>${l} · ${xs.length}</h2></div><div>${xs.sort((a, b) => (a.t.echeance || '9').localeCompare(b.t.echeance || '9')).map(x => taskRow(x.t, x.p, true)).join('')}</div></section>`).join('') || empty('Aucune tâche ne vous est attribuée. Bravo, ou ajoutez-en une avec le bouton ci-dessus.')}`, '<b>Mes tâches</b>');
 }
 
@@ -928,7 +998,7 @@ function vTaches() {
     const more = s === 'termine' && items.length > 8 ? items.length - 8 : 0;
     if (more) items = items.sort((a, b) => (b.t.termineLe || '').localeCompare(a.t.termineLe || '')).slice(0, 8);
     return `<section class="kcol" data-drop="${s}"><h3>${l} · ${xs.filter(x => (x.t.statut || 'afaire') === s).length}</h3>
-    ${items.map(({ t, p }) => `<div class="kc${s === 'termine' ? ' isdone' : ''}" draggable="${canEdit(p)}" data-drag="${p.key}|${t.id}" data-a="editTask" data-k="${p.key}" data-t="${t.id}"><b>${esc(t.titre)}</b><span class="muted">${esc(p.data.nom)}</span><div class="ln"><span>${esc(pname(t.respId) || 'Non attribuée')}</span><span class="${isLate(t) ? 'late' : ''}">${fmtDs(t.echeance)}${isLate(t) ? ' · en retard' : ''}</span></div>${t.bloque ? `<span style="color:#93370D;font-size:12px">Bloquée par : ${esc(t.bloque)}</span>` : ''}</div>`).join('')}
+    ${items.map(({ t, p }) => `<div class="kc${s === 'termine' ? ' isdone' : ''}" draggable="${canEdit(p)}" data-drag="${p.key}|${t.id}" data-a="editTask" data-k="${p.key}" data-t="${t.id}"><b>${esc(t.titre)}</b>${(t.checklist || []).length ? `<span style="font-size:12px;color:#475467">${ic('check', 12)} ${t.checklist.filter(c => c.fait).length}/${t.checklist.length} étapes</span>` : ''}<span class="muted">${esc(p.data.nom)}</span><div class="ln"><span>${esc(pname(t.respId) || 'Non attribuée')}</span><span class="${isLate(t) ? 'late' : ''}">${fmtDs(t.echeance)}${isLate(t) ? ' · en retard' : ''}</span></div>${t.bloque ? `<span style="color:#93370D;font-size:12px">Bloquée par : ${esc(t.bloque)}</span>` : ''}</div>`).join('')}
     ${more ? `<span class="muted" style="font-size:12.5px;padding:0 4px">et ${more} autres</span>` : ''}
     ${s === 'afaire' ? '<button class="btn ghost" data-a="quickTask">+ Ajouter une tâche</button>' : ''}</section>`;
   }).join('');
@@ -1098,6 +1168,17 @@ async function createProject(form) {
 }
 
 /* ---------- Projet ---------- */
+function newsBanner(p) {
+  const since = S.prevSeen[p.key];
+  if (!since || S.newsHidden === p.key) return '';
+  const items = (p.data.historique || []).filter(h => h.q > since && h.par !== S.user.nom);
+  if (!items.length) return '';
+  const q = new Date(since);
+  return `<section class="card" style="background:#EEF0F8;gap:10px"><div class="hd"><h2 style="font-size:16px">Nouveau depuis votre dernière visite · ${items.length}</h2><button class="btn sm" data-a="hideNews">Masquer</button></div>
+    <span class="muted" style="font-size:12.5px">Dernière visite le ${pad(q.getDate())}/${pad(q.getMonth() + 1)} à ${pad(q.getHours())}:${pad(q.getMinutes())}</span>
+    ${items.slice(0, 8).map(x => { const d = new Date(x.q); return `<div style="display:flex;gap:10px;font-size:13.5px">${av(x.par, 26, '#fff', '#1C1C68')}<span><b>${esc(x.par)}</b> ${esc(x.action)} <span class="muted" style="font-size:12px">· ${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}</span></span></div>`; }).join('')}${items.length > 8 ? `<a href="#/projet/${p.key}/historique" style="font-size:13px">Voir les ${items.length - 8} autres</a>` : ''}</section>`;
+}
+
 function pHeader(p, tab) {
   const d = p.data, cd = countdown(d), pr = progress(d), ro = !canEdit(p);
   const tabs = [['bord', 'Tableau de bord'], ['planning', 'Rétroplanning'], ['taches', 'Tâches'], ['reunions', 'Réunions'], ['documents', 'Documents'], ['equipe', 'Équipe'], ['finances', 'Finances'], ['partenaires', 'Partenaires'], ['historique', 'Historique']];
@@ -1111,9 +1192,9 @@ function pHeader(p, tab) {
         <h1>${esc(d.nom)}</h1>
         ${full && d.description ? `<p>${esc(d.description)}</p>` : ''}
         <div class="meta"><span style="display:flex;align-items:center;gap:8px">${d.piloteId ? av(d.piloteId, 26) + `<span><b style="color:#101828">${esc(pname(d.piloteId))}</b> · pilote</span>` : 'Pilote à désigner'}</span>${d.debut || d.cible ? `<span style="display:flex;align-items:center;gap:6px">${ic('cal', 15)}${fmtD(d.debut)} → ${fmtD(d.cible)}</span>` : ''}${d.axe ? `<span>CAP 2031 · ${esc(d.axe)}</span>` : ''}
-        ${ro ? '' : `<button class="btn sm" data-a="editProject">${ic('edit', 14)}Modifier</button>`}</div>
+        ${ro ? '' : `<button class="btn sm" data-a="editProject">${ic('edit', 14)}Modifier</button>${(d.statut || 'actif') === 'actif' ? `<button class="btn sm" data-a="closeProject">${ic('check', 14)}Clôturer</button>` : ''}`}</div>
       </div>
-      ${cd ? `<div class="count"><b>${cd}</b><span>${esc(d.libelleCible || 'avant l\'échéance')}<br>le ${esc(fmtLong(d.cible).replace(/^\S+ /, ''))}</span></div>` : ''}
+      ${cd && (d.statut || 'actif') === 'actif' ? `<div class="count"><b>${cd}</b><span>${esc(d.libelleCible || 'avant l\'échéance')}<br>le ${esc(fmtLong(d.cible).replace(/^\S+ /, ''))}</span></div>` : ''}
     </div>
     ${full ? `<div style="padding:0 26px 10px" class="hd"><b style="font-family:Montserrat;color:#1C1C68;font-size:15px">Avancement par lot</b><span class="muted" style="font-size:13px">${pr.done} / ${pr.total} tâches · ${pr.pct} %</span></div>
     <div class="lots">${lots}${ro ? '' : '<button class="btn ghost" style="min-height:56px" data-a="newLot">+ Ajouter un lot</button>'}</div>` : ''}
@@ -1145,13 +1226,16 @@ function tBord(p) {
       <section class="card"><div class="hd"><h2>Réunions</h2>${ro ? '' : `<button class="btn sm" data-a="newReunion">${ic('plus', 15)}Réunion</button>`}</div><div>${reus.map(r => `<a class="row rowlink" href="#/projet/${p.key}/reunions/${r.id}">${dateBox(r.date)}<span class="t"><b>${esc(r.titre || r.type)} · ${r.date >= today() ? 'à venir' : r.pointsAbordes ? 'compte rendu saisi' : 'compte rendu à saisir'}</b><small>${esc([(r.participants || []).map(pname).filter(Boolean).join(', '), r.invites].filter(Boolean).join(' · '))}</small></span></a>`).join('') || empty('Aucune réunion.')}</div></section>
     </div>
     <div class="r">
-      <section class="card" style="outline:2px solid #1C1C68;outline-offset:-2px">
+      ${d.bilan ? (() => { const b = d.bilan, at = { oui: ['Objectifs atteints', '#067647', '#E3F4EA'], partiel: ['Objectifs atteints en partie', '#93370D', '#FEF3DC'], non: ['Objectifs non atteints', '#B42318', '#FDECEA'] }[b.atteints] || ['', '#1C1C68', '#EEF0F8'];
+        return `<section class="card"><div class="hd"><h2>Bilan du projet</h2>${ro ? '' : '<button class="btn sm" data-a="closeProject">Modifier</button>'}</div><span class="chip" style="background:${at[2]};color:${at[1]};align-self:flex-start">${at[0]}${b.dateCloture ? ' · clôturé le ' + fmtD(b.dateCloture) : ''}</span>
+        ${[['Ce qui a bien fonctionné', b.reussites], ['Difficultés', b.difficultes], ['Enseignements (RETEX)', b.enseignements]].filter(x => x[1]).map(([l, t]) => `<div><b style="font-size:13px;color:#1C1C68">${l}</b><p style="margin:4px 0 0;white-space:pre-line;font-size:14px">${esc(t)}</p></div>`).join('')}</section>`; })() : ''}
+      ${(d.statut || 'actif') === 'termine' ? '' : `<section class="card" style="outline:2px solid #1C1C68;outline-offset:-2px">
         <h2>Point d'avancement${ca ? ' · CA du ' + fmtDs(ca) : ' pour le CA'}</h2>
         <div class="chips" role="group" aria-label="Météo du projet">${Object.entries(METEO).map(([k, x]) => `<button class="fchip" data-a="meteo" data-v="${k}" ${ro ? 'disabled' : ''} style="display:inline-flex;align-items:center;gap:6px;${(d.meteo || 'ok') === k ? `border:2px solid ${x[1]};background:${x[2]};color:${x[1]};font-weight:700` : ''}">${ic(x[3], 15)}${x[0]}</button>`).join('')}</div>
         <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700">Faits marquants depuis le dernier CA<textarea class="ta" id="faits" rows="3" ${ro ? 'disabled' : ''}>${esc(d.faitsMarquants || '')}</textarea></label>
         <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700">Points d'attention<textarea class="ta" id="attention" rows="2" placeholder="Retards, risques, points bloquants" ${ro ? 'disabled' : ''}>${esc(d.pointsAttention || '')}</textarea></label>
         ${ro ? '' : '<button class="btn p" data-a="savePoint">Enregistrer le point</button>'}
-      </section>
+      </section>`}
       <section class="card"><div class="hd"><h2>Équipe projet</h2><a href="#/projet/${p.key}/equipe" style="font-size:13px;font-weight:600">Gérer</a></div>
         ${team.map(m => `<div style="display:flex;align-items:center;gap:12px;font-size:14px">${av(m.personId, 34)}<span><b>${esc(pname(m.personId))}</b><br><span class="muted" style="font-size:13px">${esc(m.role || 'membre')}</span></span></div>`).join('') || '<span class="muted">Aucun membre.</span>'}</section>
       <section class="card"><div class="hd"><h2>Documents</h2><a href="#/projet/${p.key}/documents" style="font-size:13px;font-weight:600">Tout voir</a></div>
@@ -1190,14 +1274,14 @@ function tPlanning(p) {
   const rows = (d.lots || []).map(l => {
     const t = tasksOf(d).filter(x => x.lotId === l.id), dn = t.filter(x => x.statut === 'termine').length;
     const a = l.debut || d.debut, b = l.fin || d.cible;
-    const inner = a && b ? `<span class="gb" ${ro ? '' : `data-a="editLot" data-id="${l.id}"`} style="left:${pos(a)}%;width:${Math.max(1.5, pos(b) - pos(a))}%;background:${col}" title="${esc(l.nom)} : ${fmtD(a)} → ${fmtD(b)}">${dn}/${t.length}</span>` : '';
+    const inner = a && b ? `<span class="gb${ro ? '' : ' drag'}" ${ro ? '' : `data-a="editLot" data-id="${l.id}" data-lot="${l.id}" data-total="${total}"`} style="left:${pos(a)}%;width:${Math.max(1.5, pos(b) - pos(a))}%;background:${col}" title="${esc(l.nom)} : ${fmtD(a)} → ${fmtD(b)}">${dn}/${t.length}</span>` : '';
     return `<div class="lab" ${ro ? '' : `data-a="editLot" data-id="${l.id}" style="cursor:pointer"`}>${esc(l.nom)}</div>${lane(inner)}`;
   }).join('');
   const ms = (d.jalons || []).map(j => `<span class="ms" ${ro ? '' : `data-a="editJalon" data-id="${j.id}" style="cursor:pointer;left:${pos(j.date)}%"`} ${ro ? `style="left:${pos(j.date)}%"` : ''}><i></i>${esc(j.nom)} ${fmtDs(j.date)}</span>`).join('');
   const cible = d.cible ? `<span class="ms" style="left:${pos(d.cible)}%"><i style="background:#B42318"></i>${esc(d.libelleCible ? 'Cible' : 'Date cible')} ${fmtDs(d.cible)}</span>` : '';
   return `<section class="card"><div class="hd"><h2>Rétroplanning · ${MOIS_L[start.getMonth()]} ${start.getFullYear()} → ${MOIS_L[(end.getMonth() + 11) % 12]} ${new Date(end - 1).getFullYear()}</h2>${ro ? '' : `<div class="chips"><button class="btn sm" data-a="newLot">+ Lot</button><button class="btn sm" data-a="newJalon">+ Jalon</button></div>`}</div>
   <div class="scroll"><div class="gantt"><div class="g" style="${tpl}"><div class="mh" style="padding-left:0">Lot</div>${months.map(m => `<div class="mh">${MOIS[m.getMonth()]}${m.getMonth() === 0 || m === months[0] ? ' ' + m.getFullYear() : ''}</div>`).join('')}${rows}<div class="lab" style="color:#1C1C68">Jalons</div>${lane(ms + cible)}</div></div></div>
-  <p class="muted" style="margin:0;font-size:12.5px">Cliquez sur un lot pour modifier ses dates. Le trait rouge marque aujourd'hui.</p></section>`;
+  <p class="muted" style="margin:0;font-size:12.5px">Faites glisser une barre pour décaler un lot, ou tirez son bord droit pour changer sa fin. Un simple clic ouvre ses détails. Le trait rouge marque aujourd'hui.</p></section>`;
 }
 
 function tReunions(p) {
@@ -1267,7 +1351,7 @@ function vProjet() {
   const body = { bord: tBord, planning: tPlanning, taches: tTaches, reunions: tReunions, documents: tDocuments, equipe: tEquipe, finances: tFinances, partenaires: tPartenaires, historique: x => `<section class="card"><h2>Historique des modifications</h2>${histList(x.data, 200)}</section>` }[tab] || tBord;
   const labels = { bord: '', planning: 'Rétroplanning', taches: 'Tâches', reunions: 'Réunions', documents: 'Documents', equipe: 'Équipe', finances: 'Finances', partenaires: 'Partenaires', historique: 'Historique' };
   const crumb = `<a href="#/">Tableau de bord</a> › ${esc(p.data.pole || '')} › ${labels[tab] ? `<a href="#/projet/${p.key}">${esc(p.data.nom)}</a> › <b>${labels[tab]}</b>` : `<b>${esc(p.data.nom)}</b>`}`;
-  return shell(pHeader(p, tab) + body(p), crumb);
+  return shell(pHeader(p, tab) + newsBanner(p) + body(p), crumb);
 }
 
 /* ---------- Paramètres et accès ---------- */
@@ -1309,6 +1393,7 @@ function vParametres() {
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between"><span style="display:flex;align-items:center;gap:12px">${av(S.user.nom, 40)}<span><b>${esc(S.user.nom)}</b><br><span class="muted" style="font-size:13px">${esc(S.user.email)}</span></span></span>${DEMO ? '<button class="btn" data-a="resetDemo">Effacer les données de démonstration</button>' : `<button class="btn d" data-a="logout">${ic('logout', 16)}Se déconnecter</button>`}</div>
   </section>
   <section class="card"><h2>Application</h2>
+    ${DEMO ? '' : (() => { let c = null; try { c = JSON.parse(localStorage.getItem(CAL_KEY())); } catch (e) { /* rien */ } return `<label class="muted" style="display:flex;align-items:center;gap:10px;font-size:13px"><input type="checkbox" class="check" id="calauto"${c && c.on ? ' checked' : ''}>Mettre à jour automatiquement mes échéances et réunions dans mon calendrier Outlook « Projets ASSDCA »</label>`; })()}
     ${DEMO ? '' : `<p class="muted" style="margin:0;font-size:13px">Photos de profil Microsoft 365 : ${photosOff ? `non autorisées · <button class="btn sm" data-a="enablePhotos">Autoriser l'affichage des photos</button>` : 'affichées quand la personne en a une'}</p>`}
     <p class="muted" style="margin:0;font-size:13px">Version ${APP_VERSION} · <button class="btn sm" data-a="forceUpdate">${ic('refresh', 13)}Rechercher une mise à jour</button></p>
     <p class="muted" style="margin:0;font-size:13px">Adresse de l'application à communiquer : <a href="${esc(appUrl())}">${esc(appUrl())}</a></p>
@@ -1483,6 +1568,9 @@ const A = {
   goP: el => go(`#/projet/${el.dataset.k}`),
   print: () => { buildPrint(); setTimeout(() => window.print(), 300); },
   addAccess: () => accessForm(),
+  closeProject: () => closeForm(K()),
+  hideNews: () => { S.newsHidden = K(); render(); },
+  syncCal: () => syncCal(false),
   enablePhotos: () => store.enablePhotos(),
   createFiche: el => act(async () => {
     const email = el.dataset.email.toLowerCase();
@@ -1505,7 +1593,40 @@ const A = {
   revokeAccess: el => { if (confirm(`Retirer l'accès de ${el.dataset.n} ?`)) act(async () => { try { await store.revoke(el.dataset.id); } catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent retirer des accès.' }; throw e; } S.access = null; }, 'Accès retiré'); }
 };
 
+let gdrag = null, suppressClick = false;
+document.addEventListener('pointerdown', e => {
+  const b = e.target.closest && e.target.closest('.gb[data-lot]');
+  if (!b) return;
+  const lane = b.parentElement, br = b.getBoundingClientRect();
+  gdrag = { b, x0: e.clientX, w: lane.getBoundingClientRect().width, total: +b.dataset.total, left0: parseFloat(b.style.left), width0: parseFloat(b.style.width), edge: e.clientX > br.right - 12 ? 'end' : 'move', moved: false, id: b.dataset.lot };
+  try { b.setPointerCapture(e.pointerId); } catch (err) { /* sans capture */ }
+});
+document.addEventListener('pointermove', e => {
+  if (!gdrag) return;
+  const dx = e.clientX - gdrag.x0;
+  if (Math.abs(dx) > 4) gdrag.moved = true;
+  if (!gdrag.moved) return;
+  const dp = dx / gdrag.w * 100;
+  if (gdrag.edge === 'move') gdrag.b.style.left = (gdrag.left0 + dp) + '%';
+  else gdrag.b.style.width = Math.max(1.5, gdrag.width0 + dp) + '%';
+});
+document.addEventListener('pointerup', e => {
+  if (!gdrag) return;
+  const g = gdrag; gdrag = null;
+  if (!g.moved) return;
+  suppressClick = true; setTimeout(() => { suppressClick = false; }, 400);
+  const n = Math.round((e.clientX - g.x0) / g.w * g.total);
+  if (!n) { render(); return; }
+  const key = S.route.key;
+  act(() => mutateProject(key, d => {
+    const l = d.lots.find(x => x.id === g.id);
+    const a = l.debut || d.debut, b = l.fin || d.cible;
+    if (g.edge === 'move') { l.debut = addDays(a, n); l.fin = addDays(b, n); }
+    else { l.fin = addDays(b, n); if (l.fin < a) l.fin = a; l.debut = a; }
+  }, `a ${g.edge === 'move' ? 'décalé' : 'modifié la fin de'} un lot de ${Math.abs(n)} jour${Math.abs(n) > 1 ? 's' : ''}`));
+});
 document.addEventListener('click', e => {
+  if (suppressClick) { suppressClick = false; e.preventDefault(); return; }
   const el = e.target.closest('[data-a]');
   if (!el || el.disabled) return;
   if (el.tagName === 'A' && el.dataset.a !== 'selPerson') return;
@@ -1517,6 +1638,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.chg === 'toggleTask') toggleTask(el.dataset.k, el.dataset.t, el.checked);
+  if (el.id === 'calauto') { if (el.checked) syncCal(false); else { try { localStorage.removeItem(CAL_KEY()); } catch (err) { /* rien */ } toast('Mise à jour automatique désactivée'); } }
   if (el.dataset.chg === 'setRole') act(async () => { try { await store.setRole(el.dataset.id, el.value); } catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent modifier les accès.' }; throw e; } S.access = null; }, 'Droit modifié');
   if (el.classList.contains('fsel')) { S.filt[el.dataset.f] = el.value; render(); }
   if (el.id === 'cadate') act(() => mutateAnn(a => { a.reglages.prochainCA = el.value; }), 'Date du CA enregistrée');
@@ -1574,6 +1696,89 @@ function fatal(msg, detail) {
   const lo = document.getElementById('lo'); if (lo) lo.onclick = () => store.logout();
 }
 
+/* ---------- Calendrier ---------- */
+function myAgenda() {
+  const out = [];
+  allTasks(t => t.respId === S.meId && t.statut !== 'termine' && t.echeance).forEach(({ t, p }) => out.push({ kind: 't', id: t.id, titre: 'Échéance : ' + t.titre, projet: p.data.nom, date: t.echeance }));
+  activeProjects().forEach(p => (p.data.reunions || []).forEach(r => { if (r.date >= addDays(today(), -7) && (r.participants || []).includes(S.meId)) out.push({ kind: 'r', id: r.id, titre: (r.titre || r.type) + ' · ' + p.data.nom, projet: p.data.nom, date: r.date, heure: r.heure, lieu: r.lieu }); }));
+  return out;
+}
+function graphEvents() {
+  return myAgenda().map(x => {
+    const body = { contentType: 'text', content: `Projet : ${x.projet}\nSuivi des projets ASSDCA : ${appUrl()}` };
+    if (x.kind === 'r' && x.heure) {
+      const st = `${x.date}T${x.heure}:00`; const [h, m] = x.heure.split(':').map(Number); const e = new Date(2000, 0, 1, h, m + 90);
+      return { subject: x.titre, body, start: { dateTime: st, timeZone: 'Europe/Paris' }, end: { dateTime: `${x.date}T${pad(e.getHours())}:${pad(e.getMinutes())}:00`, timeZone: 'Europe/Paris' }, location: { displayName: x.lieu || '' }, isReminderOn: true, reminderMinutesBeforeStart: 60 };
+    }
+    return { subject: x.titre, body, isAllDay: true, showAs: 'free', start: { dateTime: `${x.date}T00:00:00`, timeZone: 'Europe/Paris' }, end: { dateTime: `${addDays(x.date, 1)}T00:00:00`, timeZone: 'Europe/Paris' }, location: { displayName: x.lieu || '' }, isReminderOn: true, reminderMinutesBeforeStart: 960 };
+  });
+}
+function downloadIcs() {
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ASSDCA//Suivi des projets//FR', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Projets ASSDCA'];
+  const e = s => String(s || '').replace(/[\\;,]/g, m => '\\' + m).replace(/\n/g, '\\n');
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  myAgenda().forEach(x => {
+    L.push('BEGIN:VEVENT', `UID:${x.kind}-${x.id}@assdca`, `DTSTAMP:${stamp}`, `SUMMARY:${e(x.titre)}`, `DESCRIPTION:${e('Projet : ' + x.projet)}`);
+    if (x.kind === 'r' && x.heure) { const d = x.date.replace(/-/g, ''); const [h, m] = x.heure.split(':').map(Number); const end = new Date(2000, 0, 1, h, m + 90); L.push(`DTSTART:${d}T${pad(h)}${pad(m)}00`, `DTEND:${d}T${pad(end.getHours())}${pad(end.getMinutes())}00`); }
+    else L.push(`DTSTART;VALUE=DATE:${x.date.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${addDays(x.date, 1).replace(/-/g, '')}`);
+    if (x.lieu) L.push(`LOCATION:${e(x.lieu)}`);
+    L.push('END:VEVENT');
+  });
+  L.push('END:VCALENDAR');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([L.join('\r\n')], { type: 'text/calendar' }));
+  a.download = 'echeances-projets-assdca.ics'; document.body.appendChild(a); a.click(); a.remove();
+}
+const CAL_KEY = () => 'assdca_cal_' + S.user.email;
+async function syncCal(quiet) {
+  try {
+    const n = await store.syncCalendar(graphEvents(), quiet);
+    try { localStorage.setItem(CAL_KEY(), JSON.stringify({ on: true, last: Date.now() })); } catch (e) { /* stockage indisponible */ }
+    if (!quiet) toast(`${n} échéance${n > 1 ? 's' : ''} et réunion${n > 1 ? 's' : ''} dans votre calendrier Outlook « Projets ASSDCA »`);
+  } catch (e) {
+    if (quiet) return;
+    if (e && e.code === 'demo') { downloadIcs(); return; }
+    toast((e && e.msg) || 'Synchronisation avec Outlook impossible.', true);
+  }
+}
+function autoSync() {
+  if (DEMO) return;
+  let c = null; try { c = JSON.parse(localStorage.getItem(CAL_KEY())); } catch (e) { /* rien */ }
+  if (c && c.on && Date.now() - (c.last || 0) > 6 * 3600e3) syncCal(true);
+}
+
+/* ---------- Récapitulatif hebdomadaire et sauvegarde ---------- */
+function recapFiles() {
+  const lim = addDays(today(), 14), files = [];
+  persons().filter(pe => pe.email && pe.recap !== false).forEach(pe => {
+    const ts = allTasks(t => t.respId === pe.id && t.statut !== 'termine' && t.echeance && t.echeance <= lim).sort((a, b) => a.t.echeance.localeCompare(b.t.echeance));
+    const rs = [];
+    activeProjects().forEach(p => (p.data.reunions || []).forEach(r => { if (r.date >= today() && r.date <= addDays(today(), 7) && (r.participants || []).includes(pe.id)) rs.push({ r, p }); }));
+    if (!ts.length && !rs.length) return;
+    const li = (d, t, sub, red) => `<tr><td style="padding:6px 10px 6px 0;white-space:nowrap;color:${red ? '#B42318' : '#1C1C68'};font-weight:700">${fmtD(d)}</td><td style="padding:6px 0">${esc(t)}<br><span style="color:#475467;font-size:13px">${esc(sub)}</span></td></tr>`;
+    const late = ts.filter(x => isLate(x.t));
+    const html = `<div style="font-family:Arial,sans-serif;color:#101828;font-size:14px;max-width:620px">
+<p>Bonjour ${esc(pe.nom.split(' ')[0])},</p><p>Voici le point sur vos projets ASSDCA (situation au ${fmtD(today())}).</p>
+${late.length ? `<h3 style="color:#B42318;font-size:15px;margin:18px 0 6px">En retard · ${late.length}</h3><table style="border-collapse:collapse">${late.map(x => li(x.t.echeance, x.t.titre, x.p.data.nom, true)).join('')}</table>` : ''}
+${ts.length - late.length ? `<h3 style="color:#1C1C68;font-size:15px;margin:18px 0 6px">À rendre dans les deux semaines · ${ts.length - late.length}</h3><table style="border-collapse:collapse">${ts.filter(x => !isLate(x.t)).map(x => li(x.t.echeance, x.t.titre, x.p.data.nom)).join('')}</table>` : ''}
+${rs.length ? `<h3 style="color:#1C1C68;font-size:15px;margin:18px 0 6px">Réunions de la semaine · ${rs.length}</h3><table style="border-collapse:collapse">${rs.map(({ r, p }) => li(r.date, (r.titre || r.type) + (r.heure ? ' · ' + r.heure.replace(':', ' h ') : ''), p.data.nom)).join('')}</table>` : ''}
+<p style="margin-top:20px"><a href="${appUrl()}" style="background:#1C1C68;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700">Ouvrir le suivi des projets</a></p>
+<p style="color:#475467;font-size:12px;margin-top:20px">ASSDCA · Secourir, Aider, Protéger — message envoyé automatiquement chaque semaine.</p></div>`;
+    files.push({ name: pe.email.toLowerCase() + '.html', html });
+  });
+  return files;
+}
+let recapTimer = null;
+function scheduleRecap() {
+  if (!store.listed && !DEMO) return;
+  clearTimeout(recapTimer);
+  recapTimer = setTimeout(() => { store.writeRecaps(recapFiles()).catch(() => { /* droits insuffisants */ }); }, 8000);
+}
+async function backupIfNeeded() {
+  if (DEMO || !store.listed) return;
+  try { await store.monthlyBackup({ date: new Date().toISOString(), par: S.user.nom, annuaire: S.ann, projets: [...S.projects.values()].map(p => ({ key: p.key, data: p.data })) }); } catch (e) { /* sauvegarde au prochain passage */ }
+}
+
 /* ---------- Mise à jour automatique ---------- */
 function editing() {
   const a = document.activeElement;
@@ -1612,8 +1817,9 @@ async function start() {
     S.user = await store.init();
     if (!S.user) { loginScreen(); return; }
     await loadAll();
-    if (S.route.name === 'projet') refreshProject(S.route.key);
+    if (S.route.name === 'projet') { enterProject(S.route.key); refreshProject(S.route.key); }
     render();
+    scheduleRecap(); backupIfNeeded(); autoSync();
   } catch (e) {
     console.error(e);
     if (e && e.errorCode) { loginScreen('La connexion a échoué. Réessayez.'); return; }
