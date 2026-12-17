@@ -137,7 +137,7 @@ const GraphStore = {
   },
   async init() {
     this.app = new msal.PublicClientApplication({
-      auth: { clientId: CFG.clientId, authority: 'https://login.microsoftonline.com/' + (CFG.tenantId || 'organizations'), redirectUri: location.origin + location.pathname },
+      auth: { clientId: CFG.clientId, authority: 'https://login.microsoftonline.com/' + (CFG.tenantId || 'organizations'), redirectUri: location.origin + location.pathname.replace(/index\.html$/, '') },
       cache: { cacheLocation: 'localStorage' }
     });
     await this.app.initialize();
@@ -151,7 +151,7 @@ const GraphStore = {
   },
   login() { return this.app.loginRedirect({ scopes: SCOPES }); },
   logout() { return this.app.logoutRedirect({ account: this.account }); },
-  enc(p) { return p.split('/').map(encodeURIComponent).join('/'); },
+  enc(p) { return p.split('/').map(x => encodeURIComponent(x).replace(/'/g, '%27')).join('/'); },
   async resolveFolder() {
     const url = (CFG.dossierUrl || '').trim();
     if (!url) throw { code: 'config', msg: 'L\'adresse du dossier SharePoint (dossierUrl) n\'est pas renseignée dans config.js.' };
