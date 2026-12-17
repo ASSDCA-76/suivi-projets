@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 11;
+const APP_VERSION = 12;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -838,7 +838,7 @@ function vHome() {
   const reus = [];
   projs.forEach(p => (p.data.reunions || []).forEach(r => { if (r.date >= today()) reus.push({ r, p }); }));
   reus.sort((a, b) => (a.r.date + (a.r.heure || '')).localeCompare(b.r.date + (b.r.heure || '')));
-  const ca = S.ann.reglages.prochainCA;
+  const ca = '';
   const poles = [...new Set(projs.map(p => p.data.pole).filter(Boolean))];
   const shown = projs.filter(p => !S.filt.pole || p.data.pole === S.filt.pole);
   const prenom = (S.user.nom || '').split(' ')[0];
@@ -907,7 +907,7 @@ function vTaches() {
   <div class="chips" style="align-items:center">
     <label class="muted" style="display:flex;gap:6px;align-items:center">Projet <select class="fsel" data-f="tProj" style="min-height:38px;border:1px solid #D0D5DD;border-radius:10px;padding:0 8px">${opts([['', 'Tous'], ...activeProjects().map(p => [p.key, p.data.nom])], f.tProj)}</select></label>
     <label class="muted" style="display:flex;gap:6px;align-items:center">Responsable <select class="fsel" data-f="tResp" style="min-height:38px;border:1px solid #D0D5DD;border-radius:10px;padding:0 8px">${opts([['', 'Tout le monde'], ['moi', 'Mes tâches'], ...persons().map(p => [p.id, p.nom])], f.tResp)}</select></label>
-    <label class="muted" style="display:flex;gap:6px;align-items:center">Échéance <select class="fsel" data-f="tEch" style="min-height:38px;border:1px solid #D0D5DD;border-radius:10px;padding:0 8px">${opts([['', 'Toutes'], ['retard', 'En retard'], ['ca', 'Avant le prochain CA'], ['30', 'Sous 30 jours']], f.tEch)}</select></label>
+    <label class="muted" style="display:flex;gap:6px;align-items:center">Échéance <select class="fsel" data-f="tEch" style="min-height:38px;border:1px solid #D0D5DD;border-radius:10px;padding:0 8px">${opts([['', 'Toutes'], ['retard', 'En retard'], ['30', 'Sous 30 jours']], f.tEch)}</select></label>
   </div>
   <div class="kanban">${cols}</div>
   <p class="muted hide-m" style="margin:0;font-size:12.5px">Astuce : faites glisser une carte d'une colonne à l'autre pour changer son statut.</p>`, '<b>Toutes les tâches</b>');
@@ -1014,7 +1014,7 @@ function tBord(p) {
   const team = [d.piloteId ? { personId: d.piloteId, role: 'pilote' } : null, ...(d.equipe || []).filter(m => m.personId !== d.piloteId)].filter(Boolean);
   const docs = S.docs[p.key];
   if (!docs) loadDocs(p.key);
-  const ca = S.ann.reglages.prochainCA;
+  const ca = '';
   return `<div class="grid4">
     ${kpi('check', `${pr.done}/${pr.total}`, 'tâches faites', '#1C1C68', '#E8E8F3', pr.pct)}
     ${kpi('alert', late, late > 1 ? 'tâches en retard' : 'tâche en retard', late ? '#B42318' : '#067647', late ? '#FDECEA' : '#E3F4EA')}
@@ -1188,8 +1188,7 @@ function vParametres() {
   <section class="card"><h2>Votre compte</h2>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between"><span style="display:flex;align-items:center;gap:12px">${av(S.user.nom, 40)}<span><b>${esc(S.user.nom)}</b><br><span class="muted" style="font-size:13px">${esc(S.user.email)}</span></span></span>${DEMO ? '<button class="btn" data-a="resetDemo">Effacer les données de démonstration</button>' : `<button class="btn d" data-a="logout">${ic('logout', 16)}Se déconnecter</button>`}</div>
   </section>
-  <section class="card"><h2>Réglages</h2>
-    <label class="muted" style="display:flex;align-items:center;gap:10px;font-weight:700;flex-wrap:wrap">Date du prochain conseil d'administration <input type="date" id="cadate" value="${esc(S.ann.reglages.prochainCA || '')}" style="min-height:40px;border:1px solid #D0D5DD;border-radius:10px;padding:0 10px"></label>
+  <section class="card"><h2>Application</h2>
     <p class="muted" style="margin:0;font-size:13px">Adresse de l'application à communiquer : <a href="${esc(appUrl())}">${esc(appUrl())}</a></p>
   </section>`, '<b>Paramètres</b>');
 }
@@ -1266,10 +1265,10 @@ function syntheseData() {
 
 function vSynthese() {
   const { ps, ech } = syntheseData();
-  const ca = S.ann.reglages.prochainCA || '';
+  const ca = '';
   const cnt = k => ps.filter(p => (p.data.meteo || 'ok') === k).length;
   return shell(`<div class="pagehd"><div><h1>Synthèse pour le CA</h1><p>État d'avancement des projets cochés « Inclure dans la synthèse CA ».</p></div>
-  <div class="chips"><label class="muted" style="display:flex;align-items:center;gap:8px;font-weight:700">Date du CA <input type="date" id="cadate" value="${esc(ca)}" style="min-height:40px;border:1px solid #D0D5DD;border-radius:10px;padding:0 10px"></label><button class="btn p" data-a="print">${ic('print', 16)}Imprimer / PDF</button></div></div>
+  <div class="chips"><button class="btn p" data-a="print">${ic('print', 16)}Imprimer / PDF</button></div></div>
   <div class="grid4">${kpi('layers', ps.length, 'projets suivis')}${kpi('sun', cnt('ok'), 'en bonne voie', '#067647', '#E3F4EA')}${kpi('cloud', cnt('watch'), 'à surveiller', '#93370D', '#FEF3DC')}${kpi('storm', cnt('late'), 'en retard', '#B42318', '#FDECEA')}</div>
   <section class="card flush"><div class="scroll"><table class="t"><thead><tr><th>Projet · pilote</th><th>Météo</th><th>Avancement</th><th>Faits marquants</th><th>Points d'attention</th></tr></thead><tbody>
   ${ps.map(p => { const d = p.data, pr = progress(d); return `<tr class="click" data-a="goP" data-k="${p.key}"><td><b>${esc(d.nom)}</b><br><small class="muted">${esc(pname(d.piloteId) || 'Pilote à désigner')}${d.cible ? ' · ' + esc(d.libelleCible || 'cible') + ' ' + fmtD(d.cible) : ''}</small></td><td>${meteoChip(d.meteo)}</td><td>${pr.done}/${pr.total} tâches<br><small class="muted">${pr.pct} %</small></td><td style="white-space:pre-line">${esc(d.faitsMarquants || '—')}</td><td style="white-space:pre-line">${esc(d.pointsAttention || '—')}</td></tr>`; }).join('') || `<tr><td colspan="5">${empty('Aucun projet inclus.')}</td></tr>`}
@@ -1280,7 +1279,7 @@ function vSynthese() {
 
 function buildPrint() {
   const { ps, ech } = syntheseData();
-  const ca = S.ann.reglages.prochainCA;
+  const ca = '';
   let el = document.getElementById('print');
   if (!el) { el = document.createElement('div'); el.id = 'print'; document.body.appendChild(el); }
   const M = { ok: ['En bonne voie', '#067647'], watch: ['À surveiller', '#93370D'], late: ['En retard', '#B42318'] };
