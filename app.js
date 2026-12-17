@@ -1202,7 +1202,7 @@ function loginScreen(err) {
 }
 
 function fatal(msg, detail) {
-  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
+  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button><span class="muted" style="font-size:11px">version 4</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
   const lo = document.getElementById('lo'); if (lo) lo.onclick = () => store.logout();
 }
 
