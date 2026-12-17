@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 13;
+const APP_VERSION = 14;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -1278,6 +1278,7 @@ function vParametres() {
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between"><span style="display:flex;align-items:center;gap:12px">${av(S.user.nom, 40)}<span><b>${esc(S.user.nom)}</b><br><span class="muted" style="font-size:13px">${esc(S.user.email)}</span></span></span>${DEMO ? '<button class="btn" data-a="resetDemo">Effacer les données de démonstration</button>' : `<button class="btn d" data-a="logout">${ic('logout', 16)}Se déconnecter</button>`}</div>
   </section>
   <section class="card"><h2>Application</h2>
+    <p class="muted" style="margin:0;font-size:13px">Version ${APP_VERSION} · <button class="btn sm" data-a="forceUpdate">${ic('refresh', 13)}Rechercher une mise à jour</button></p>
     <p class="muted" style="margin:0;font-size:13px">Adresse de l'application à communiquer : <a href="${esc(appUrl())}">${esc(appUrl())}</a></p>
   </section>`, '<b>Paramètres</b>');
 }
@@ -1449,6 +1450,7 @@ const A = {
   goP: el => go(`#/projet/${el.dataset.k}`),
   print: () => { buildPrint(); setTimeout(() => window.print(), 300); },
   addAccess: () => accessForm(),
+  forceUpdate: async () => { try { sessionStorage.removeItem('assdca_maj'); } catch (e) { /* rien */ } const v = APP_VERSION; await checkUpdate(); setTimeout(() => { if (APP_VERSION === v && !document.getElementById('maj')) toast('Vous avez déjà la dernière version.'); }, 800); },
   openPerson: el => go(`#/personne/${el.dataset.id}`),
   linkProject: el => linkProjectForm(el.dataset.id),
   unlinkProject: el => { if (confirm(`Retirer ${pname(el.dataset.id)} de ce projet ? Il ou elle n'y aura plus accès.`)) act(async () => { await mutateProject(el.dataset.k, d => { d.equipe = (d.equipe || []).filter(m => m.personId !== el.dataset.id); }, `a retiré ${pname(el.dataset.id)} de l'équipe`); await releaseLock(el.dataset.k); await unshareProject(el.dataset.k, el.dataset.id); }, 'Retiré du projet'); },
