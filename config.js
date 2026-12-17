@@ -3,10 +3,10 @@
 // les données sont alors enregistrées uniquement dans le navigateur.
 window.APP_CONFIG = {
   // Identifiant de l'annuaire (tenant) Microsoft 365 de l'ASSDCA — Entra ID > Vue d'ensemble
-  tenantId: "",
+  tenantId: "f5b9fb83-9922-4855-92a2-fda22aeeb876",
   // Identifiant de l'application (client) — Entra ID > Inscriptions d'applications > Suivi des projets
-  clientId: "",
+  clientId: "8f86bf1d-45cc-4bad-a587-dd7db05bd5e6",
   // Adresse du dossier SharePoint qui contient les données (copiée depuis la barre d'adresse
   // du navigateur en étant dans le dossier, ou via « Copier le lien »)
-  dossierUrl: ""
+  dossierUrl: "https://assdca76200.sharepoint.com/:f:/r/sites/intradoc/Documents%20partages/Forms/AllItems.aspx?id=%2Fsites%2Fintradoc%2FDocuments%20partages%2FDirection%20G%C3%A9n%C3%A9rale%20ASSDCA%2FInstances%2FConseil%20d%27administration%2FProjets%20ASSDCA&p=true&share=cgoeRNu5NcTeSo8dUVQINzZjEgUDjhpVzBnjARaOAHY8jG9%2D1g"
 };
