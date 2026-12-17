@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 18;
+const APP_VERSION = 19;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -58,6 +58,8 @@ const ICON = {
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/>',
   print: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
   mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
   refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/>'
@@ -1023,7 +1025,7 @@ function vPersonne() {
         ${pe.fonction ? `<p>${esc(pe.fonction)}</p>` : ''}
       </div>
     </div>
-    <div class="chips" style="align-self:flex-start">${!me ? inviteBtn(pe.email, pe.nom, false, 'Envoyer l\'invitation').replace('btn sm', 'btn') : ''}<button class="btn" data-a="editPerson" data-id="${pe.id}">${ic('edit', 15)}Modifier la fiche</button></div>
+    <div class="chips" style="align-self:flex-start">${!me && pe.email ? `<a class="btn" href="https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(pe.email)}" target="_blank" rel="noopener">${ic('chat', 15)}Discuter sur Teams</a><a class="btn" href="https://teams.microsoft.com/l/call/0/0?users=${encodeURIComponent(pe.email)}" target="_blank" rel="noopener">${ic('phone', 15)}Appeler sur Teams</a><a class="btn" href="https://outlook.office.com/calendar/deeplink/compose?to=${encodeURIComponent(pe.email)}&subject=${encodeURIComponent('Réunion ASSDCA')}" target="_blank" rel="noopener">${ic('cal', 15)}Planifier une réunion</a>` : ''}${!me ? inviteBtn(pe.email, pe.nom, false, 'Envoyer l\'invitation').replace('btn sm', 'btn') : ''}<button class="btn" data-a="editPerson" data-id="${pe.id}">${ic('edit', 15)}Modifier la fiche</button></div>
   </div></section>
   <div class="grid4">
     ${kpi('layers', projs.length, projs.length > 1 ? 'projets' : 'projet')}
