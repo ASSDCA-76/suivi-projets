@@ -136,6 +136,20 @@ table.t tr.click:hover td{background:#F9FAFB}
 .tabs a.on{color:var(--navy);font-weight:800;border-bottom-color:var(--navy)}
 .lock{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;background:var(--warnbg);border-radius:12px;padding:12px 18px;color:var(--warn);font-size:14px}
 
+/* Volets */
+.volet{background:#fff;border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
+.vhead{width:100%;display:flex;align-items:center;gap:12px;padding:14px 20px;min-height:62px;border:0;background:none;text-align:left;font:inherit;cursor:pointer;color:var(--ink)}
+.vhead:hover{background:#F9FAFB}
+.vic{width:36px;height:36px;border-radius:10px;background:var(--soft);color:var(--navy);display:flex;align-items:center;justify-content:center;flex:none}
+.vt{font-family:Montserrat,sans-serif;font-weight:700;font-size:17px;color:var(--navy)}
+.vs{margin-left:auto;color:var(--muted);font-size:13px;text-align:right}
+.vch{color:var(--muted);display:flex;transition:transform .15s}
+.volet.open .vch{transform:rotate(180deg)}
+.volet.open .vhead{border-bottom:1px solid var(--line2)}
+.vbody{padding:16px 20px 20px;display:flex;flex-direction:column;gap:16px;background:#FBFCFC}
+.vbody .card,.vbody .kpi,.vbody .phead{box-shadow:none;border:1px solid #E9ECEF}
+@media (max-width:860px){.vhead{padding:12px 14px;flex-wrap:wrap}.vs{order:3;width:100%;margin-left:48px;text-align:left}.vch{margin-left:auto}.vbody{padding:12px}}
+
 /* Kanban */
 .kanban{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:start}
 .kcol{background:#E6EAEA;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:10px;min-height:120px}

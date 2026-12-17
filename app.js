@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -61,6 +61,7 @@ const ICON = {
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
   mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
   refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/>'
 };
@@ -487,9 +488,12 @@ window.addEventListener('hashchange', () => {
   const prev = S.route;
   S.route = parseRoute();
   if (S.route.name === 'projet' && S.route.key !== prev.key) { delete S.prevSeen[S.route.key]; enterProject(S.route.key); }
+  if (S.route.name === 'projet' && S.route.tab && S.route.tab !== 'bord') { const v = TAB2VOLET[S.route.tab]; if (v) { S.volets.add(v); saveVolets(); S.scrollTo = v; } }
   if (prev.name === 'projet' && (S.route.name !== 'projet' || S.route.key !== prev.key)) releaseLock(prev.key);
   if (S.route.name === 'projet') refreshProject(S.route.key);
-  render(); window.scrollTo(0, 0);
+  render();
+  if (S.scrollTo) { const el = document.getElementById('v-' + S.scrollTo); S.scrollTo = null; if (el) { el.scrollIntoView({ block: 'start' }); window.scrollBy(0, -70); return; } }
+  window.scrollTo(0, 0);
 });
 const go = h => { location.hash = h; };
 
@@ -1182,7 +1186,7 @@ function newsBanner(p) {
 function pHeader(p, tab) {
   const d = p.data, cd = countdown(d), pr = progress(d), ro = !canEdit(p);
   const tabs = [['bord', 'Tableau de bord'], ['planning', 'Rétroplanning'], ['taches', 'Tâches'], ['reunions', 'Réunions'], ['documents', 'Documents'], ['equipe', 'Équipe'], ['finances', 'Finances'], ['partenaires', 'Partenaires'], ['historique', 'Historique']];
-  const full = tab === 'bord';
+  const full = true;
   const lots = (d.lots || []).map(l => { const t = tasksOf(d).filter(x => x.lotId === l.id); const dn = t.filter(x => x.statut === 'termine').length; return `<div class="lot" ${ro ? '' : `data-a="editLot" data-id="${l.id}" style="cursor:pointer"`}><div><span style="font-weight:600">${esc(l.nom)}</span><span class="muted">${dn}/${t.length}</span></div>${bar(t.length ? Math.round(dn * 100 / t.length) : 0, (POLES[d.pole] || POLES.Direction)[0])}</div>`; }).join('');
   return `${lockedByOther(d) ? `<div class="lock" role="status"><span style="display:flex;align-items:center;gap:10px">${ic('alert', 18)}<span><b>${esc(d.verrou.nom)} modifie ce projet.</b> Vous êtes en lecture seule jusqu'à la fin de sa modification.</span></span><button class="btn sm" data-a="refreshP">${ic('refresh', 14)}Actualiser</button></div>` : ''}
   <section class="phead">
@@ -1198,7 +1202,6 @@ function pHeader(p, tab) {
     </div>
     ${full ? `<div style="padding:0 26px 10px" class="hd"><b style="font-family:Montserrat;color:#1C1C68;font-size:15px">Avancement par lot</b><span class="muted" style="font-size:13px">${pr.done} / ${pr.total} tâches · ${pr.pct} %</span></div>
     <div class="lots">${lots}${ro ? '' : '<button class="btn ghost" style="min-height:56px" data-a="newLot">+ Ajouter un lot</button>'}</div>` : ''}
-    <nav class="tabs" aria-label="Sections du projet">${tabs.map(([t, l]) => `<a href="#/projet/${p.key}/${t}" class="${tab === t ? 'on' : ''}">${l}</a>`).join('')}</nav>
   </section>`;
 }
 
@@ -1344,14 +1347,72 @@ function tPartenaires(p) {
   ${P.length ? `<div class="grid3">${P.map(x => `<section class="card" style="gap:6px;font-size:13.5px;${ro ? '' : 'cursor:pointer'}" ${ro ? '' : `data-a="editPart" data-id="${x.id}"`}><span class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase">${esc(x.type)}</span><b style="font-size:15px;color:#1C1C68">${esc(x.nom)}</b>${x.contact ? `<span>${esc(x.contact)}</span>` : ''}${x.tel ? `<a href="tel:${esc(x.tel)}">${esc(x.tel)}</a>` : ''}${x.email ? `<a href="mailto:${esc(x.email)}">${esc(x.email)}</a>` : ''}${x.note ? `<span class="muted">${esc(x.note)}</span>` : ''}</section>`).join('')}</div>` : empty('Aucun partenaire enregistré.')}`;
 }
 
+const VOLET_DEF = ['synthese', 'taches'];
+S.volets = (() => { try { const v = JSON.parse(localStorage.getItem('assdca_volets')); return new Set(Array.isArray(v) ? v : VOLET_DEF); } catch (e) { return new Set(VOLET_DEF); } })();
+const saveVolets = () => { try { localStorage.setItem('assdca_volets', JSON.stringify([...S.volets])); } catch (e) { /* stockage indisponible */ } };
+const TAB2VOLET = { bord: 'synthese', planning: 'planning', taches: 'taches', reunions: 'reunions', documents: 'documents', equipe: 'equipe', finances: 'finances', partenaires: 'partenaires', historique: 'historique' };
+
+function tSynthese(p) {
+  const d = p.data, pr = progress(d), ro = !canEdit(p);
+  const late = tasksOf(d).filter(isLate).length;
+  const fin = (d.financements || []).filter(f => f.statut === 'accorde' || f.statut === 'verse').reduce((a, f) => a + (Number(f.montant) || 0), 0);
+  const vis = Number(d.financementsVises) || 0;
+  const nextR = (d.reunions || []).filter(r => r.date >= today()).sort(byDate('date'))[0];
+  const soon = tasksOf(d).filter(t => t.statut !== 'termine' && t.echeance).sort(byDate('echeance')).slice(0, 5);
+  const b = d.bilan;
+  const at = b ? ({ oui: ['Objectifs atteints', '#067647', '#E3F4EA'], partiel: ['Objectifs atteints en partie', '#93370D', '#FEF3DC'], non: ['Objectifs non atteints', '#B42318', '#FDECEA'] }[b.atteints] || ['', '#1C1C68', '#EEF0F8']) : null;
+  return `<div class="grid4">
+    ${kpi('check', `${pr.done}/${pr.total}`, 'tâches faites', '#1C1C68', '#E8E8F3', pr.pct)}
+    ${kpi('alert', late, late > 1 ? 'tâches en retard' : 'tâche en retard', late ? '#B42318' : '#067647', late ? '#FDECEA' : '#E3F4EA')}
+    ${kpi('layers', eur(fin), vis ? `financés sur ${eur(vis)} visés` : 'financements obtenus', '#0F766E', '#E0F2F1', vis ? Math.min(100, Math.round(fin * 100 / vis)) : null)}
+    ${kpi('cal', nextR ? fmtDs(nextR.date) : '—', nextR ? 'prochaine réunion · ' + esc(nextR.titre || nextR.type) : 'aucune réunion prévue')}
+  </div>
+  <div class="grid2">
+    ${b ? `<section class="card"><div class="hd"><h2>Bilan du projet</h2>${ro ? '' : '<button class="btn sm" data-a="closeProject">Modifier</button>'}</div><span class="chip" style="background:${at[2]};color:${at[1]};align-self:flex-start">${at[0]}${b.dateCloture ? ' · clôturé le ' + fmtD(b.dateCloture) : ''}</span>
+      ${[['Ce qui a bien fonctionné', b.reussites], ['Difficultés', b.difficultes], ['Enseignements (RETEX)', b.enseignements]].filter(x => x[1]).map(([l, t]) => `<div><b style="font-size:13px;color:#1C1C68">${l}</b><p style="margin:4px 0 0;white-space:pre-line;font-size:14px">${esc(t)}</p></div>`).join('')}</section>` : `<section class="card" style="outline:2px solid #1C1C68;outline-offset:-2px">
+      <h2>Point d'avancement pour le CA</h2>
+      <div class="chips" role="group" aria-label="Météo du projet">${Object.entries(METEO).map(([k, x]) => `<button class="fchip" data-a="meteo" data-v="${k}" ${ro ? 'disabled' : ''} style="display:inline-flex;align-items:center;gap:6px;${(d.meteo || 'ok') === k ? `border:2px solid ${x[1]};background:${x[2]};color:${x[1]};font-weight:700` : ''}">${ic(x[3], 15)}${x[0]}</button>`).join('')}</div>
+      <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700">Faits marquants depuis le dernier CA<textarea class="ta" id="faits" rows="3" ${ro ? 'disabled' : ''}>${esc(d.faitsMarquants || '')}</textarea></label>
+      <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700">Points d'attention<textarea class="ta" id="attention" rows="2" placeholder="Retards, risques, points bloquants" ${ro ? 'disabled' : ''}>${esc(d.pointsAttention || '')}</textarea></label>
+      ${ro ? '' : '<button class="btn p" data-a="savePoint">Enregistrer le point</button>'}
+    </section>`}
+    <section class="card"><div class="hd"><h2>Prochaines échéances</h2>${ro ? '' : `<button class="btn p sm" data-a="newTask">${ic('plus', 15)}Tâche</button>`}</div><div>${soon.map(t => taskRow(t, p)).join('') || empty('Aucune échéance à venir.')}</div></section>
+  </div>`;
+}
+
+function volet(id, title, icon, summary, body) {
+  const open = S.volets.has(id);
+  return `<section class="volet${open ? ' open' : ''}" id="v-${id}">
+    <button class="vhead" data-a="toggleVolet" data-v="${id}" aria-expanded="${open}"><span class="vic">${ic(icon, 18)}</span><span class="vt">${title}</span><span class="vs">${summary}</span><span class="vch">${ic('chev', 20)}</span></button>
+    ${open ? `<div class="vbody">${body()}</div>` : ''}
+  </section>`;
+}
+
 function vProjet() {
   const p = S.projects.get(S.route.key);
   if (!p) return shell(empty('Projet introuvable. Il a peut-être été déplacé dans SharePoint. <a href="#/">Retour au tableau de bord</a>'), '');
-  const tab = S.route.tab;
-  const body = { bord: tBord, planning: tPlanning, taches: tTaches, reunions: tReunions, documents: tDocuments, equipe: tEquipe, finances: tFinances, partenaires: tPartenaires, historique: x => `<section class="card"><h2>Historique des modifications</h2>${histList(x.data, 200)}</section>` }[tab] || tBord;
-  const labels = { bord: '', planning: 'Rétroplanning', taches: 'Tâches', reunions: 'Réunions', documents: 'Documents', equipe: 'Équipe', finances: 'Finances', partenaires: 'Partenaires', historique: 'Historique' };
-  const crumb = `<a href="#/">Tableau de bord</a> › ${esc(p.data.pole || '')} › ${labels[tab] ? `<a href="#/projet/${p.key}">${esc(p.data.nom)}</a> › <b>${labels[tab]}</b>` : `<b>${esc(p.data.nom)}</b>`}`;
-  return shell(pHeader(p, tab) + newsBanner(p) + body(p), crumb);
+  const d = p.data, T = tasksOf(d);
+  const openT = T.filter(t => t.statut !== 'termine').length, lateT = T.filter(isLate).length;
+  const R = d.reunions || [], upR = R.filter(r => r.date >= today()).length;
+  const F = d.financements || [], finOk = F.filter(f => f.statut === 'accorde' || f.statut === 'verse').reduce((a, f) => a + (Number(f.montant) || 0), 0);
+  const team = (d.equipe || []).filter(m => m.personId !== d.piloteId).length + (d.piloteId ? 1 : 0);
+  const docs = S.docs[p.key];
+  const last = (d.historique || [])[0];
+  const lastQ = last ? new Date(last.q) : null;
+  const pl = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+  const crumb = `<a href="#/">Tableau de bord</a> › ${esc(d.pole || '')} › <b>${esc(d.nom)}</b>`;
+  const allOpen = ['synthese', 'taches', 'planning', 'reunions', 'documents', 'equipe', 'finances', 'partenaires', 'historique'];
+  return shell(pHeader(p, 'bord') + newsBanner(p) + `
+  <div class="hd" style="justify-content:flex-end;margin-bottom:-8px"><div class="chips"><button class="btn sm" data-a="voletsAll" data-v="1">Tout déplier</button><button class="btn sm" data-a="voletsAll" data-v="0">Tout replier</button></div></div>
+  ${volet('synthese', 'Synthèse', 'grid', `${METEO[d.meteo || 'ok'][0]} · ${progress(d).pct} %`, () => tSynthese(p))}
+  ${volet('taches', 'Tâches', 'check', `${pl(openT, 'en cours')}${lateT ? ` · <span class="late">${lateT} en retard</span>` : ''}`, () => tTaches(p))}
+  ${volet('planning', 'Rétroplanning', 'layers', `${pl((d.lots || []).length, 'lot')} · ${pl((d.jalons || []).length, 'jalon')}`, () => tPlanning(p))}
+  ${volet('reunions', 'Réunions', 'cal', `${upR} à venir · ${R.length} au total`, () => tReunions(p))}
+  ${volet('documents', 'Documents', 'folder', docs ? pl(docs.length, 'document') : 'ouvrir pour afficher', () => tDocuments(p))}
+  ${volet('equipe', 'Équipe', 'users', pl(team, 'personne'), () => tEquipe(p))}
+  ${volet('finances', 'Finances', 'file', `${eur(finOk)} obtenus${Number(d.financementsVises) ? ' sur ' + eur(d.financementsVises) : ''}`, () => tFinances(p))}
+  ${volet('partenaires', 'Partenaires', 'users', pl((d.partenaires || []).length, 'partenaire'), () => tPartenaires(p))}
+  ${volet('historique', 'Historique', 'clock', lastQ ? `dernière modification le ${pad(lastQ.getDate())}/${pad(lastQ.getMonth() + 1)} par ${esc(last.par)}` : '', () => `<div style="display:flex;flex-direction:column;gap:12px">${histList(d, 200)}</div>`)}`, crumb);
 }
 
 /* ---------- Paramètres et accès ---------- */
@@ -1568,6 +1629,8 @@ const A = {
   goP: el => go(`#/projet/${el.dataset.k}`),
   print: () => { buildPrint(); setTimeout(() => window.print(), 300); },
   addAccess: () => accessForm(),
+  toggleVolet: el => { const v = el.dataset.v; if (S.volets.has(v)) S.volets.delete(v); else S.volets.add(v); saveVolets(); render(); },
+  voletsAll: el => { S.volets = new Set(el.dataset.v === '1' ? ['synthese', 'taches', 'planning', 'reunions', 'documents', 'equipe', 'finances', 'partenaires', 'historique'] : []); saveVolets(); render(); },
   closeProject: () => closeForm(K()),
   hideNews: () => { S.newsHidden = K(); render(); },
   syncCal: () => syncCal(false),
