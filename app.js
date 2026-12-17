@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 19;
+const APP_VERSION = 20;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -1025,7 +1025,7 @@ function vPersonne() {
         ${pe.fonction ? `<p>${esc(pe.fonction)}</p>` : ''}
       </div>
     </div>
-    <div class="chips" style="align-self:flex-start">${!me && pe.email ? `<a class="btn" href="https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(pe.email)}" target="_blank" rel="noopener">${ic('chat', 15)}Discuter sur Teams</a><a class="btn" href="https://teams.microsoft.com/l/call/0/0?users=${encodeURIComponent(pe.email)}" target="_blank" rel="noopener">${ic('phone', 15)}Appeler sur Teams</a><a class="btn" href="https://outlook.office.com/calendar/deeplink/compose?to=${encodeURIComponent(pe.email)}&subject=${encodeURIComponent('Réunion ASSDCA')}" target="_blank" rel="noopener">${ic('cal', 15)}Planifier une réunion</a>` : ''}${!me ? inviteBtn(pe.email, pe.nom, false, 'Envoyer l\'invitation').replace('btn sm', 'btn') : ''}<button class="btn" data-a="editPerson" data-id="${pe.id}">${ic('edit', 15)}Modifier la fiche</button></div>
+    <div class="chips pacts" style="align-self:flex-start">${!me && pe.email ? `<a class="btn" href="https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(pe.email)}" target="_blank" rel="noopener">${ic('chat', 15)}<span class="lbl">Discuter sur Teams</span><span class="sl">Teams</span></a><a class="btn" href="https://teams.microsoft.com/l/call/0/0?users=${encodeURIComponent(pe.email)}" target="_blank" rel="noopener">${ic('phone', 15)}<span class="lbl">Appeler sur Teams</span><span class="sl">Appeler</span></a><a class="btn" href="https://outlook.office.com/calendar/deeplink/compose?to=${encodeURIComponent(pe.email)}&subject=${encodeURIComponent('Réunion ASSDCA')}" target="_blank" rel="noopener">${ic('cal', 15)}<span class="lbl">Planifier une réunion</span><span class="sl">Réunion</span></a>` : ''}${!me ? inviteBtn(pe.email, pe.nom, false, '<span class="lbl">Envoyer l\'invitation</span><span class="sl">Inviter</span>').replace('btn sm', 'btn') : ''}<button class="btn" data-a="editPerson" data-id="${pe.id}">${ic('edit', 15)}<span class="lbl">Modifier la fiche</span><span class="sl">Modifier</span></button></div>
   </div></section>
   <div class="grid4">
     ${kpi('layers', projs.length, projs.length > 1 ? 'projets' : 'projet')}

@@ -54,6 +54,7 @@ svg.i{flex:none}
 .bottomnav{display:none}
 .fab{display:none}
 .only-m{display:none!important}
+.sl{display:none}
 
 /* Generic */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid #D0D5DD;background:#fff;color:var(--navy);font-weight:700;font-size:13.5px;text-decoration:none;white-space:nowrap}
@@ -238,4 +239,8 @@ table.t tr.click:hover td{background:#F9FAFB}
   .fab{display:flex;position:fixed;right:18px;bottom:calc(80px + env(safe-area-inset-bottom));width:58px;height:58px;border-radius:50%;border:0;background:var(--navy);color:#fff;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(28,28,104,.35);z-index:31}
   .hide-m{display:none!important}
   .only-m{display:inline-flex!important}
+  .pacts{width:100%;flex-wrap:nowrap}
+  .pacts .btn{flex:1;padding:6px 4px;min-height:58px;flex-direction:column;gap:3px}
+  .pacts .sl{display:block;font-size:11px;font-weight:600}
+  .pacts .lbl{display:none}
 }
