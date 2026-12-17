@@ -57,6 +57,7 @@ const ICON = {
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/>',
   print: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
   refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/>'
 };
 const ic = (n, s = 18, c = 'currentColor') => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
@@ -709,7 +710,7 @@ function shell(content, crumb) {
     <div><div class="sec"><span>PROJETS EN COURS</span><a href="#/nouveau" aria-label="Nouveau projet">${ic('plus', 16)}</a></div><div class="plist">${plist}<a href="#/projets" style="color:#A9ABD6;font-size:12.5px">Tous les projets…</a></div></div>
     <div class="foot">
       <div class="store">${ic('folder', 16, '#A8E5C2')}<span><b>${esc(store.label)}</b>${esc(store.sub)}</span></div>
-      <div class="me">${av(S.user.nom, 34, '#fff', '#1C1C68')}<span><b>${esc(S.user.nom)}</b><br>${DEMO ? '<button data-a="resetDemo">Effacer la démo</button>' : '<button data-a="logout">Se déconnecter</button>'}</span></div>
+      <div class="me">${av(S.user.nom, 34, '#fff', '#1C1C68')}<span><b>${esc(S.user.nom)}</b><br>${DEMO ? '<button data-a="resetDemo">Effacer la démo</button>' : `<button data-a="logout" style="display:inline-flex;align-items:center;gap:4px">${ic('logout', 13)}Se déconnecter</button>`}</span></div>
     </div>
   </aside>
   <div class="main">
@@ -718,7 +719,7 @@ function shell(content, crumb) {
       <span class="crumb">${crumb || ''}</span>
       <div class="right">
         <label class="search">${ic('search', 16)}<input type="search" id="q" placeholder="Rechercher un projet, une tâche, une personne" aria-label="Rechercher" autocomplete="off"><div class="sresults" id="sres" hidden></div></label>
-        <a href="#/nouveau" class="btn p newp">${ic('plus', 16)}Nouveau projet</a>
+        <a href="#/nouveau" class="btn p newp">${ic('plus', 16)}Nouveau projet</a>${DEMO ? '' : `<button class="btn only-m" data-a="logout" aria-label="Se déconnecter" title="Se déconnecter" style="padding:0 10px">${ic('logout', 18)}</button>`}
       </div>
     </header>
     <main class="content">${content}</main>
@@ -1086,6 +1087,9 @@ function vParametres() {
     <p class="muted" style="margin:0;padding:0 20px 12px;font-size:13px">Ces droits sont ceux du dossier SharePoint des projets : « Modification » permet de créer et mettre à jour, « Lecture » de consulter seulement.</p>
     ${S.accessErr ? `<div style="padding:0 20px 20px">${empty(esc(S.accessErr))}</div>` : !S.access ? `<div style="padding:0 20px 20px">${empty('Chargement des accès…')}</div>` : `<div class="scroll"><table class="t"><thead><tr><th>Personne</th><th>Droit</th><th>Origine</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`}
   </section>
+  <section class="card"><h2>Votre compte</h2>
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between"><span style="display:flex;align-items:center;gap:12px">${av(S.user.nom, 40)}<span><b>${esc(S.user.nom)}</b><br><span class="muted" style="font-size:13px">${esc(S.user.email)}</span></span></span>${DEMO ? '<button class="btn" data-a="resetDemo">Effacer les données de démonstration</button>' : `<button class="btn d" data-a="logout">${ic('logout', 16)}Se déconnecter</button>`}</div>
+  </section>
   <section class="card"><h2>Réglages</h2>
     <label class="muted" style="display:flex;align-items:center;gap:10px;font-weight:700;flex-wrap:wrap">Date du prochain conseil d'administration <input type="date" id="cadate" value="${esc(S.ann.reglages.prochainCA || '')}" style="min-height:40px;border:1px solid #D0D5DD;border-radius:10px;padding:0 10px"></label>
     <p class="muted" style="margin:0;font-size:13px">Adresse de l'application à communiquer : <a href="${esc(appUrl())}">${esc(appUrl())}</a></p>
@@ -1211,7 +1215,7 @@ function render() {
 const K = () => S.route.key;
 const P = () => S.projects.get(K());
 const A = {
-  logout: () => store.logout(),
+  logout: () => { if (confirm('Se déconnecter de l\'application ?')) store.logout(); },
   resetDemo: () => { if (confirm('Effacer toutes les données de démonstration de ce navigateur ?')) { localStorage.removeItem(DemoStore.KEY); location.hash = '#/'; location.reload(); } },
   fpole: el => { S.filt.pole = el.dataset.v; render(); },
   quickTask: () => taskForm(S.route.name === 'projet' ? K() : null, null, S.route.name === 'projet' ? {} : { respId: S.meId }),
@@ -1308,14 +1312,14 @@ function loginScreen(err) {
     <div class="a"><img src="logo.png" alt="Logo ASSDCA"><div><h1 style="font-size:28px;font-weight:800">Suivi des projets</h1><p class="muted" style="font-size:15px">Connectez-vous avec votre compte Microsoft 365 de l'ASSDCA.</p></div>
     ${err ? `<p style="color:#B42318;font-size:14px;margin:0">${esc(err)}</p>` : ''}
     <button class="btn p" id="login" style="width:100%;max-width:340px;min-height:54px;font-size:16px">Se connecter avec Microsoft 365</button>
-    <span class="muted" style="font-size:13px">Un accès manquant ? Contactez le président de l'association.</span><span class="muted" style="font-size:11px">version 6</span></div>
+    <span class="muted" style="font-size:13px">Un accès manquant ? Contactez le président de l'association.</span><span class="muted" style="font-size:11px">version 7</span></div>
     <div class="b">${li('users', 'Votre compte, vos droits', 'Chacun se connecte avec son compte. Les droits du dossier SharePoint s’appliquent : consultation ou modification.')}${li('folder', 'Les données restent chez nous', 'Tout est enregistré dans le dossier SharePoint de l’association. Rien n’est stocké ailleurs.')}${li('check', 'Partout', 'Ordinateur, tablette ou téléphone : ajoutez l’application à votre écran d’accueil.')}${li('alert', 'Sans conflit', 'Un projet modifié par quelqu’un d’autre est signalé, et rien n’est écrasé.')}</div>
   </div></div>`;
   document.getElementById('login').onclick = () => store.login();
 }
 
 function fatal(msg, detail) {
-  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button><span class="muted" style="font-size:11px">version 6</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
+  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button><span class="muted" style="font-size:11px">version 7</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
   const lo = document.getElementById('lo'); if (lo) lo.onclick = () => store.logout();
 }
 
