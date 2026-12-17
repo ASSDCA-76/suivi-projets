@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 16;
+const APP_VERSION = 17;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -983,6 +983,9 @@ function vPersonne() {
   const reus = [];
   activeProjects().forEach(p => (p.data.reunions || []).forEach(r => { if (r.date >= today() && (r.participants || []).includes(pe.id)) reus.push({ r, p }); }));
   reus.sort((a, b) => a.r.date.localeCompare(b.r.date));
+  const lim = addDays(today(), 7);
+  const soon = open.filter(x => x.t.echeance && x.t.echeance <= lim);
+  const soonR = reus.filter(x => x.r.date <= lim);
   const col = POLES[pe.pole] ? POLES[pe.pole][0] : '#1C1C68';
   const info = (l, v) => v ? `<div style="display:flex;flex-direction:column;gap:2px"><span class="muted" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.5px">${l}</span><span style="white-space:pre-line">${v}</span></div>` : '';
   return shell(`
@@ -1003,6 +1006,10 @@ function vPersonne() {
     ${kpi('alert', late, late > 1 ? 'tâches en retard' : 'tâche en retard', late ? '#B42318' : '#067647', late ? '#FDECEA' : '#E3F4EA')}
     ${kpi('sun', done, 'tâches terminées', '#067647', '#E3F4EA')}
   </div>
+  <section class="card" style="outline:2px solid ${soon.some(x => isLate(x.t)) ? '#B42318' : '#1C1C68'};outline-offset:-2px">
+    <div class="hd"><h2>Prochaines échéances · 7 jours</h2><span class="muted" style="font-size:13px">${soon.length} tâche${soon.length > 1 ? 's' : ''}${soonR.length ? ` · ${soonR.length} réunion${soonR.length > 1 ? 's' : ''}` : ''}</span></div>
+    <div>${soon.map(x => `<div class="row">${dateBox(x.t.echeance, isLate(x.t))}<span class="t" style="cursor:pointer" data-a="editTask" data-k="${x.p.key}" data-t="${x.t.id}"><b>${esc(x.t.titre)}</b><small>${esc(x.p.data.nom)}${isLate(x.t) ? ' · <span class="late">en retard</span>' : ''}</small></span><input type="checkbox" class="check" data-chg="toggleTask" data-k="${x.p.key}" data-t="${x.t.id}"${canEdit(x.p) ? '' : ' disabled'} aria-label="Terminée"></div>`).join('')}${soonR.map(({ r, p }) => `<a class="row rowlink" href="#/projet/${p.key}/reunions/${r.id}">${dateBox(r.date)}<span class="t"><b>${esc(r.titre || r.type)}${r.heure ? ' · ' + esc(r.heure.replace(':', ' h ')) : ''}</b><small>Réunion · ${esc(p.data.nom)}</small></span></a>`).join('') || (soon.length ? '' : '<span class="muted">Rien à rendre ni réunion dans les 7 prochains jours.</span>')}</div>
+  </section>
   <div class="cols">
     <div class="l">
       <section class="card flush"><div class="hd" style="padding:18px 20px 6px"><h2>Projets rattachés</h2><button class="btn p sm" data-a="linkProject" data-id="${pe.id}">${ic('plus', 15)}Rattacher à un projet</button></div>
