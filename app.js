@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -112,14 +112,17 @@ const DemoStore = {
   async uploadDoc(key, sub, file) {
     const db = this.db(); (db.docs[key] = db.docs[key] || []).push({ name: file.name, dossier: sub, size: file.size, date: new Date().toISOString() }); this.put(db);
   },
-  async listAccess() {
-    const db = this.db();
-    if (!db.access) { db.access = [{ id: 'own', roles: ['owner'], nom: 'Utilisateur démo', email: 'demo@assdca.local', type: 'user', inherited: false }]; this.put(db); }
-    return db.access;
+  async listAccess(item) {
+    const db = this.db(); db.acc = db.acc || {};
+    const k = item || 'root';
+    if (!db.acc.root) { db.acc.root = [{ id: 'own', roles: ['owner'], nom: 'Utilisateur démo', email: 'demo@assdca.local', type: 'user', inherited: false }]; this.put(db); }
+    const own = k === 'root' ? [] : db.acc.root.map(a => Object.assign({}, a, { inherited: true }));
+    return own.concat(db.acc[k] || []);
   },
-  async grantAccess(email, role) { const db = this.db(); db.access = db.access || []; db.access.push({ id: uid(), roles: [role], nom: email, email, type: 'user', inherited: false }); this.put(db); },
-  async setRole(id, role) { const db = this.db(); const a = (db.access || []).find(x => x.id === id); if (a) a.roles = [role]; this.put(db); },
-  async revoke(id) { const db = this.db(); db.access = (db.access || []).filter(x => x.id !== id); this.put(db); },
+  async grantAccess(email, role, notify, msg, item) { const db = this.db(); db.acc = db.acc || {}; const k = item || 'root'; db.acc[k] = (db.acc[k] || []).filter(a => a.email !== email); db.acc[k].push({ id: uid(), roles: [role], nom: email, email, type: 'user', inherited: false }); this.put(db); },
+  async grantAnnuaire() { /* rien en démonstration */ },
+  async setRole(id, role, item) { const db = this.db(); const a = ((db.acc || {})[item || 'root'] || []).find(x => x.id === id); if (a) a.roles = [role]; this.put(db); },
+  async revoke(id, item) { const db = this.db(); const k = item || 'root'; db.acc[k] = ((db.acc || {})[k] || []).filter(x => x.id !== id); this.put(db); },
   async searchUsers(q) { return persons().filter(p => p.nom.toLowerCase().includes(q.toLowerCase())).map(p => ({ nom: p.nom, email: p.email || '', fonction: p.fonction || '' })); }
 };
 
@@ -172,7 +175,7 @@ const GraphStore = {
     const cacheKey = 'assdca_dossier_' + url;
     const cached = localStorage.getItem(cacheKey);
     let item = null;
-    if (cached) { const c = JSON.parse(cached); this.driveId = c.d; this.rootId = c.r; }
+    if (cached) { const c = JSON.parse(cached); this.driveId = c.d; this.rootId = c.r; this.rel = c.rel || ''; }
     else {
       const u = new URL(url);
       let path = u.searchParams.get('id') || (u.pathname.startsWith('/:') ? '' : decodeURIComponent(u.pathname));
@@ -184,19 +187,25 @@ const GraphStore = {
         const drive = drives.filter(d => d.webUrl).map(d => ({ d, p: decodeURIComponent(new URL(d.webUrl).pathname) })).filter(x => path === x.p || path.startsWith(x.p + '/')).sort((a, b) => b.p.length - a.p.length)[0];
         if (!drive) throw { code: 'config', msg: 'Bibliothèque SharePoint introuvable pour cette adresse.' };
         const rel = path.slice(drive.p.length);
-        item = rel ? await this.gf(`/drives/${drive.d.id}/root:${this.enc(rel)}`) : await this.gf(`/drives/${drive.d.id}/root`);
-        this.driveId = drive.d.id;
+        this.driveId = drive.d.id; this.rel = rel;
+        try { item = rel ? await this.gf(`/drives/${drive.d.id}/root:${this.enc(rel)}`) : await this.gf(`/drives/${drive.d.id}/root`); }
+        catch (e) { if (e.code === 403 || e.code === 404) item = null; else throw e; }
       } else {
         const b64 = btoa(unescape(encodeURIComponent(url))).replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-');
         item = await this.gf(`/shares/u!${b64}/driveItem`);
         this.driveId = item.parentReference.driveId;
       }
-      this.rootId = item.id;
-      localStorage.setItem(cacheKey, JSON.stringify({ d: this.driveId, r: this.rootId }));
+      this.rootId = item ? item.id : null;
+      if (this.rootId) localStorage.setItem(cacheKey, JSON.stringify({ d: this.driveId, r: this.rootId, rel: this.rel || '' }));
     }
-    S.step = 'création du sous-dossier Projets';
-    this.projetsId = (await this.ensureFolder(this.rootId, 'Projets')).id;
+    this.projetsId = null;
+    if (this.rootId) {
+      S.step = 'accès au sous-dossier Projets';
+      try { this.projetsId = (await this.ensureFolder(this.rootId, 'Projets')).id; }
+      catch (e) { if (e.code !== 403 && e.code !== 404) throw e; }
+    }
   },
+  annBase() { return this.rootId ? `/drives/${this.driveId}/items/${this.rootId}:/annuaire.json` : `/drives/${this.driveId}/root:${this.enc((this.rel || '') + '/annuaire.json')}`; },
   async ensureFolder(parentId, name) {
     const ex = await this.gf(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}`, { nullOn404: true });
     if (ex) return ex;
@@ -207,37 +216,48 @@ const GraphStore = {
       });
     } catch (e) { if (e.code === 409) return this.gf(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}`); throw e; }
   },
-  async readJson(parentId, name) {
-    const meta = await this.gf(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}`, { nullOn404: true });
+  readJson(parentId, name) { return this.readAt(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}`, name); },
+  async readAt(base, name) {
+    const meta = await this.gf(base, { nullOn404: true });
     if (!meta) return null;
+    if (name === 'annuaire.json') this.annId = meta.id;
     const dl = meta['@microsoft.graph.downloadUrl'];
     const r = dl ? await fetch(dl, { cache: 'no-store' }) : await this.gf(`/drives/${this.driveId}/items/${meta.id}/content`, { raw: true });
     const txt = await r.text();
     let data = null; try { data = txt ? JSON.parse(txt) : null; } catch (e) { throw { code: 'json', msg: `Le fichier ${name} est illisible (contenu JSON invalide).` }; }
     return { data, etag: meta.eTag };
   },
-  async writeJson(parentId, name, data, etag) {
+  writeJson(parentId, name, data, etag) { return this.writeAt(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}`, data, etag); },
+  async writeAt(base, data, etag) {
     const headers = { 'Content-Type': 'application/json' };
     if (etag) headers['If-Match'] = etag;
-    const it = await this.gf(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}:/content`, { method: 'PUT', headers, body: JSON.stringify(data, null, 1) });
+    const it = await this.gf(base + ':/content', { method: 'PUT', headers, body: JSON.stringify(data, null, 1) });
+    if (base.endsWith('annuaire.json')) this.annId = it.id;
     return it.eTag;
   },
-  async listProjects() {
-    const kids = (await this.gf(`/drives/${this.driveId}/items/${this.projetsId}/children?$select=id,name,folder&$top=999`)).value.filter(k => k.folder);
-    const out = await Promise.all(kids.map(async k => { try { const j = await this.readJson(k.id, 'projet.json'); return j ? { key: k.id, data: j.data, etag: j.etag } : null; } catch (e) { return null; } }));
+  async listProjects(index) {
+    let ids = null;
+    if (this.projetsId) {
+      try { ids = (await this.gf(`/drives/${this.driveId}/items/${this.projetsId}/children?$select=id,name,folder&$top=999`)).value.filter(k => k.folder).map(k => k.id); }
+      catch (e) { ids = null; }
+    }
+    this.listed = !!ids;
+    if (!ids) ids = index || [];
+    const out = await Promise.all(ids.map(async id => { try { const j = await this.readJson(id, 'projet.json'); return j ? { key: id, data: j.data, etag: j.etag } : null; } catch (e) { return null; } }));
     return out.filter(Boolean);
   },
   async getProject(key) { const j = await this.readJson(key, 'projet.json'); return j ? { key, data: j.data, etag: j.etag } : null; },
   saveProject(key, data, etag) { return this.writeJson(key, 'projet.json', data, etag); },
   async createProject(data) {
+    if (!this.projetsId) throw { code: 403 };
     const f = await this.ensureFolder(this.projetsId, `${data.ref} ${slug(data.nom)}`.trim());
     const docs = await this.ensureFolder(f.id, 'Documents');
     await Promise.all(DOC_DOSSIERS.map(n => this.ensureFolder(docs.id, n)));
     const etag = await this.writeJson(f.id, 'projet.json', data, null);
     return { key: f.id, etag };
   },
-  async getAnnuaire() { return (await this.readJson(this.rootId, 'annuaire.json')) || { data: null, etag: null }; },
-  saveAnnuaire(data, etag) { return this.writeJson(this.rootId, 'annuaire.json', data, etag); },
+  async getAnnuaire() { return (await this.readAt(this.annBase(), 'annuaire.json')) || { data: null, etag: null }; },
+  saveAnnuaire(data, etag) { return this.writeAt(this.annBase(), data, etag); },
   async listDocs(key) {
     const docs = await this.gf(`/drives/${this.driveId}/items/${key}:/Documents:/children?$top=500`, { nullOn404: true });
     if (!docs) return [];
@@ -250,8 +270,8 @@ const GraphStore = {
     }));
     return out;
   },
-  async listAccess() {
-    const r = await this.gf(`/drives/${this.driveId}/items/${this.rootId}/permissions`);
+  async listAccess(item) {
+    const r = await this.gf(`/drives/${this.driveId}/items/${item || this.rootId}/permissions`);
     return r.value.map(p => {
       const g = p.grantedToV2 || {};
       const u = g.user || g.siteUser || g.group || g.siteGroup || (p.grantedTo && p.grantedTo.user) || {};
@@ -259,14 +279,18 @@ const GraphStore = {
       return { id: p.id, roles: p.roles || [], nom: u.displayName || (p.link ? 'Lien de partage' : '—'), email: (u.email || '').toLowerCase(), type: p.link ? 'link' : isGroup ? 'group' : 'user', inherited: !!p.inheritedFrom };
     });
   },
-  grantAccess(email, role, notify, message) {
-    return this.gf(`/drives/${this.driveId}/items/${this.rootId}/invite`, {
+  grantAnnuaire(email) {
+    if (!this.annId) return Promise.resolve();
+    return this.grantAccess(email, 'write', false, '', this.annId);
+  },
+  grantAccess(email, role, notify, message, item) {
+    return this.gf(`/drives/${this.driveId}/items/${item || this.rootId}/invite`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ recipients: [{ email }], roles: [role], requireSignIn: true, sendInvitation: !!notify, message: notify ? message : undefined })
     });
   },
-  setRole(id, role) { return this.gf(`/drives/${this.driveId}/items/${this.rootId}/permissions/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roles: [role] }) }); },
-  revoke(id) { return this.gf(`/drives/${this.driveId}/items/${this.rootId}/permissions/${id}`, { method: 'DELETE' }); },
+  setRole(id, role, item) { return this.gf(`/drives/${this.driveId}/items/${item || this.rootId}/permissions/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roles: [role] }) }); },
+  revoke(id, item) { return this.gf(`/drives/${this.driveId}/items/${item || this.rootId}/permissions/${id}`, { method: 'DELETE' }); },
   async searchUsers(q) {
     const s = q.replace(/'/g, "''");
     const f = `startswith(displayName,'${s}') or startswith(givenName,'${s}') or startswith(surname,'${s}') or startswith(mail,'${s}')`;
@@ -327,11 +351,12 @@ function countdown(d) {
 /* ---------- Chargement et enregistrement ---------- */
 async function loadAll() {
   S.step = 'lecture des projets et de l\'annuaire';
-  const [list, ann] = await Promise.all([store.listProjects(), store.getAnnuaire()]);
-  S.projects = new Map(list.map(p => [p.key, p]));
+  const ann = await store.getAnnuaire();
   S.ann = ann.data || { personnes: [], reglages: {} };
-  S.ann.personnes = S.ann.personnes || []; S.ann.reglages = S.ann.reglages || {};
+  S.ann.personnes = S.ann.personnes || []; S.ann.reglages = S.ann.reglages || {}; S.ann.index = S.ann.index || [];
   S.annEtag = ann.etag;
+  const list = await store.listProjects(S.ann.index);
+  S.projects = new Map(list.map(p => [p.key, p]));
   let me = persons().find(p => (p.email || '').toLowerCase() === S.user.email);
   if (!me) {
     S.step = 'création de l\'annuaire';
@@ -339,6 +364,9 @@ async function loadAll() {
     me = persons().find(p => (p.email || '').toLowerCase() === S.user.email);
   }
   S.meId = me && me.id;
+  if (store.listed && list.some(p => !S.ann.index.includes(p.key))) {
+    try { await mutateAnn(a => { a.index = [...new Set([...(a.index || []), ...list.map(p => p.key)])]; }); } catch (e) { /* lecture seule */ }
+  }
   S.loaded = true;
 }
 
@@ -523,7 +551,11 @@ function editProject(key) {
     title: 'Modifier le projet',
     fields: [...projectFields(p.data), { n: 'statut', l: 'Statut du projet', t: 'select', o: Object.entries(PSTATUT), full: true }],
     values: Object.assign({ statut: 'actif' }, p.data),
-    onSubmit: v => act(() => mutateProject(key, d => Object.assign(d, v), 'a modifié les informations du projet'), 'Projet enregistré')
+    onSubmit: v => act(async () => {
+      const old = p.data.piloteId;
+      await mutateProject(key, d => Object.assign(d, v), 'a modifié les informations du projet');
+      if (v.piloteId && v.piloteId !== old && v.piloteId !== S.meId) { const r = await shareProject(key, v.piloteId, 'write', true); if (r !== 'ok') toast('Projet enregistré.' + shareMsg(r, pname(v.piloteId)), true); }
+    }, 'Projet enregistré')
   });
 }
 
@@ -660,6 +692,25 @@ function personForm(pe) {
   });
 }
 
+async function shareProject(key, personId, droit, notify) {
+  const pe = person(personId);
+  if (!pe || !pe.email || DEMO && !pe.email) return 'noemail';
+  try {
+    await store.grantAccess(pe.email.toLowerCase(), droit || 'write', notify, `Vous avez accès au projet « ${S.projects.get(key).data.nom} » dans le suivi des projets de l'ASSDCA : ${appUrl()}`, key);
+    await store.grantAnnuaire(pe.email.toLowerCase());
+    return 'ok';
+  } catch (e) { return e.code === 403 ? 'forbidden' : 'error'; }
+}
+async function unshareProject(key, personId) {
+  const pe = person(personId);
+  if (!pe || !pe.email) return;
+  try {
+    const ps = await store.listAccess(key);
+    for (const a of ps.filter(a => !a.inherited && a.email === pe.email.toLowerCase() && !a.roles.includes('owner'))) await store.revoke(a.id, key);
+  } catch (e) { /* droits insuffisants : l'accès reste à retirer dans SharePoint */ }
+}
+const shareMsg = (r, nom) => r === 'ok' ? '' : r === 'noemail' ? ` ${nom} n'a pas d'e-mail dans l'annuaire : son accès au dossier n'a pas été ouvert.` : ` Le dossier du projet n'a pas pu être partagé avec ${nom} : seul un propriétaire du dossier peut le faire.`;
+
 function membreForm(key) {
   const d = S.projects.get(key).data;
   const deja = new Set((d.equipe || []).map(m => m.personId));
@@ -667,8 +718,17 @@ function membreForm(key) {
   if (!dispo.length) { toast('Toutes les personnes de l\'annuaire sont déjà dans l\'équipe. Ajoutez-en dans « Personnes ».', true); return; }
   openForm({
     title: 'Ajouter un membre',
-    fields: [{ n: 'personId', l: 'Personne', t: 'select', o: dispo.map(p => [p.id, p.nom]), full: true }, { n: 'role', l: 'Rôle dans le projet', full: true, ph: 'Contributeur, référent…' }],
-    onSubmit: v => act(() => mutateProject(key, x => { x.equipe = x.equipe || []; x.equipe.push(v); }, `a ajouté ${pname(v.personId)} à l'équipe`), 'Membre ajouté')
+    fields: [
+      { n: 'personId', l: 'Personne', t: 'select', o: dispo.map(p => [p.id, p.nom]), full: true },
+      { n: 'role', l: 'Rôle dans le projet', ph: 'Contributeur, référent…' },
+      { n: 'droit', l: 'Droit sur le projet', t: 'select', o: [['write', 'Modification'], ['read', 'Lecture']] },
+      { n: 'notify', l: 'Prévenir la personne par e-mail', t: 'checkbox', full: true, def: true }
+    ],
+    onSubmit: v => act(async () => {
+      await mutateProject(key, x => { x.equipe = x.equipe || []; x.equipe.push({ personId: v.personId, role: v.role, droit: v.droit }); }, `a ajouté ${pname(v.personId)} à l'équipe`);
+      const r = await shareProject(key, v.personId, v.droit, v.notify);
+      toast('Membre ajouté.' + shareMsg(r, pname(v.personId)), r !== 'ok');
+    })
   });
 }
 
@@ -885,8 +945,10 @@ async function createProject(form) {
   try {
     const { key, etag } = await store.createProject(data);
     S.projects.set(key, { key, data, etag });
+    try { await mutateAnn(a => { a.index = [...new Set([...(a.index || []), key])]; }); } catch (e) { /* index mis à jour plus tard */ }
+    if (data.piloteId && data.piloteId !== S.meId) await shareProject(key, data.piloteId, 'write', true);
     toast('Projet créé'); go(`#/projet/${key}`);
-  } catch (e) { console.error(e); toast(e.code === 403 ? 'Vous n\'avez pas le droit de créer de dossier ici.' : (e.msg || 'Création impossible.'), true); form.querySelector('button[type=submit]').disabled = false; }
+  } catch (e) { console.error(e); toast(e.code === 403 ? 'Seuls les administrateurs (accès à tous les projets) peuvent créer un projet.' : (e.msg || 'Création impossible.'), true); form.querySelector('button[type=submit]').disabled = false; }
 }
 
 /* ---------- Projet ---------- */
@@ -1067,7 +1129,12 @@ const ROLE_L = r => r.includes('owner') ? 'Propriétaire' : r.includes('write') 
 const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, '');
 async function loadAccess() {
   S.accessLoading = true;
-  try { S.access = await store.listAccess(); S.accessErr = ''; }
+  try {
+    S.access = await store.listAccess(); S.accessErr = '';
+    const ps = activeProjects();
+    const lists = await Promise.all(ps.map(p => store.listAccess(p.key).catch(() => [])));
+    S.paccess = ps.map((p, i) => ({ p, list: lists[i].filter(a => !a.inherited && a.type === 'user') }));
+  }
   catch (e) { S.access = []; S.accessErr = e.code === 403 ? 'Seuls les propriétaires du dossier SharePoint peuvent voir et gérer les accès.' : (e.msg || 'Lecture des accès impossible.'); }
   S.accessLoading = false;
   if (S.route.name === 'parametres') render();
@@ -1086,8 +1153,10 @@ function vParametres() {
   <section class="card flush">
     <div class="hd" style="padding:18px 20px 4px"><h2>Qui a accès</h2><div class="chips"><button class="btn" data-a="reloadAccess">${ic('refresh', 15)}Actualiser</button><button class="btn p" data-a="addAccess">${ic('plus', 16)}Donner l'accès</button></div></div>
     <p class="muted" style="margin:0;padding:0 20px 12px;font-size:13px">Ces droits sont ceux du dossier SharePoint des projets : « Modification » permet de créer et mettre à jour, « Lecture » de consulter seulement.</p>
-    ${S.accessErr ? `<div style="padding:0 20px 20px">${empty(esc(S.accessErr))}</div>` : !S.access ? `<div style="padding:0 20px 20px">${empty('Chargement des accès…')}</div>` : `<div class="scroll"><table class="t"><thead><tr><th>Personne</th><th>Droit</th><th>Origine</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`}
+    ${S.accessErr ? `<div style="padding:0 20px 20px">${empty(esc(S.accessErr))}</div>` : !S.access ? `<div style="padding:0 20px 20px">${empty('Chargement des accès…')}</div>` : `${(S.access || []).some(a => a.inherited) ? `<div class="lock" style="margin:0 20px 12px">${ic('alert', 18)}<span>Des accès sont <b>hérités du site SharePoint</b> : ces personnes voient tous les projets. Pour que chacun ne voie que ses projets, arrête l'héritage une fois dans SharePoint (dossier « Projets ASSDCA » › Gérer l'accès › Avancé › Arrêter l'héritage des autorisations), puis retire les groupes du site.</span></div>` : ''}<h3 style="font-size:14px;padding:4px 20px 8px">Administrateurs · accès à tous les projets</h3><div class="scroll"><table class="t"><thead><tr><th>Personne</th><th>Droit</th><th>Origine</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`}
   </section>
+  ${S.paccess ? `<section class="card flush"><div class="hd" style="padding:18px 20px 4px"><h2>Accès par projet</h2></div><p class="muted" style="margin:0;padding:0 20px 12px;font-size:13px">Chaque personne ne voit que les projets auxquels elle a accès. Ajouter quelqu'un à l'équipe d'un projet lui ouvre l'accès ; l'en retirer le lui ferme.</p>
+    <div class="scroll"><table class="t"><thead><tr><th>Projet</th><th>Personnes ayant accès</th></tr></thead><tbody>${S.paccess.map(({ p, list }) => `<tr><td><a href="#/projet/${p.key}/equipe"><b>${esc(p.data.nom)}</b></a></td><td><div class="chips">${list.map(a => `<span class="chip" style="background:#EEF0F8;color:#1C1C68">${esc(a.nom)} · ${ROLE_L(a.roles)}<button data-a="revokeP" data-k="${p.key}" data-id="${esc(a.id)}" data-n="${esc(a.nom)}" aria-label="Retirer l'accès de ${esc(a.nom)}" style="border:0;background:none;color:#B42318;font-weight:800;cursor:pointer;padding:0 0 0 4px">×</button></span>`).join('') || '<span class="muted">Administrateurs seulement</span>'}</div></td></tr>`).join('')}</tbody></table></div></section>` : ''}
   <section class="card"><h2>Votre compte</h2>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between"><span style="display:flex;align-items:center;gap:12px">${av(S.user.nom, 40)}<span><b>${esc(S.user.nom)}</b><br><span class="muted" style="font-size:13px">${esc(S.user.email)}</span></span></span>${DEMO ? '<button class="btn" data-a="resetDemo">Effacer les données de démonstration</button>' : `<button class="btn d" data-a="logout">${ic('logout', 16)}Se déconnecter</button>`}</div>
   </section>
@@ -1103,6 +1172,7 @@ function accessForm() {
       { n: 'q', l: 'Rechercher dans Microsoft 365 (nom ou prénom)', full: true, ph: 'Tapez au moins 2 lettres' },
       { n: 'nom', l: 'Prénom et nom', req: true },
       { n: 'email', l: 'E-mail Microsoft 365', t: 'email', req: true },
+      { n: 'portee', l: 'Projets accessibles', t: 'multi', full: true, req: true, o: [['__all', 'Tous les projets (administrateur)'], ...activeProjects().map(p => [p.key, p.data.nom])] },
       { n: 'droit', l: 'Droit', t: 'select', o: [['write', 'Modification'], ['read', 'Lecture']] },
       { n: 'statut', l: 'Statut', t: 'select', o: [['', '—'], ...PERS_STATUTS.map(x => [x, x])] },
       { n: 'fonction', l: 'Fonction', full: true },
@@ -1129,14 +1199,25 @@ function accessForm() {
     },
     onSubmit: v => act(async () => {
       const email = v.email.toLowerCase();
-      try { await store.grantAccess(email, v.droit, v.notify, `Vous avez accès au suivi des projets de l'ASSDCA : ${appUrl()}`); }
-      catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent donner des accès.' }; throw e; }
       await mutateAnn(a => {
         const p = a.personnes.find(x => (x.email || '').toLowerCase() === email);
         if (p) { p.statut = v.statut || p.statut; p.fonction = v.fonction || p.fonction; }
         else a.personnes.push({ id: uid(), nom: v.nom, email, statut: v.statut, fonction: v.fonction });
       });
-      S.access = null;
+      const pid = persons().find(x => (x.email || '').toLowerCase() === email).id;
+      try {
+        if (v.portee.includes('__all')) await store.grantAccess(email, v.droit, v.notify, `Vous avez accès au suivi des projets de l'ASSDCA : ${appUrl()}`);
+        else {
+          let first = true;
+          for (const k of v.portee) {
+            await store.grantAccess(email, v.droit, v.notify && first, `Vous avez accès au suivi des projets de l'ASSDCA : ${appUrl()}`, k);
+            first = false;
+            await mutateProject(k, x => { x.equipe = x.equipe || []; if (!x.equipe.some(m => m.personId === pid)) x.equipe.push({ personId: pid, role: 'membre', droit: v.droit }); }, `a ajouté ${v.nom} à l'équipe`);
+          }
+          await store.grantAnnuaire(email);
+        }
+      } catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent donner des accès.' }; throw e; }
+      S.access = null; S.paccess = null;
     }, `${v.nom} a maintenant accès`)
   });
 }
@@ -1238,7 +1319,7 @@ const A = {
   upload: () => uploadForm(K()),
   reloadDocs: () => { delete S.docs[K()]; render(); },
   newMembre: () => membreForm(K()),
-  removeMembre: el => { if (confirm('Retirer cette personne de l\'équipe ?')) act(() => mutateProject(K(), d => { d.equipe = (d.equipe || []).filter(m => m.personId !== el.dataset.id); }, `a retiré ${pname(el.dataset.id)} de l'équipe`)); },
+  removeMembre: el => { if (confirm('Retirer cette personne de l\'équipe ? Elle n\'aura plus accès à ce projet.')) act(async () => { await mutateProject(K(), d => { d.equipe = (d.equipe || []).filter(m => m.personId !== el.dataset.id); }, `a retiré ${pname(el.dataset.id)} de l'équipe`); await unshareProject(K(), el.dataset.id); }, 'Membre retiré'); },
   newFin: () => financementForm(K()),
   editFin: el => financementForm(K(), P().data.financements.find(f => f.id === el.dataset.id)),
   editDepenses: () => openForm({ title: 'Dépenses engagées', fields: [{ n: 'depensesEngagees', l: 'Montant engagé (€)', t: 'number', full: true }], values: P().data, onSubmit: v => act(() => mutateProject(K(), d => { d.depensesEngagees = v.depensesEngagees; }, 'a mis à jour les dépenses engagées')) }),
@@ -1251,7 +1332,14 @@ const A = {
   goP: el => go(`#/projet/${el.dataset.k}`),
   print: () => { buildPrint(); setTimeout(() => window.print(), 300); },
   addAccess: () => accessForm(),
-  reloadAccess: () => { S.access = null; render(); },
+  reloadAccess: () => { S.access = null; S.paccess = null; render(); },
+  revokeP: el => { if (confirm(`Retirer l'accès de ${el.dataset.n} à ce projet ?`)) act(async () => {
+    try { await store.revoke(el.dataset.id, el.dataset.k); } catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent retirer des accès.' }; throw e; }
+    const ac = (S.paccess || []).find(x => x.p.key === el.dataset.k); const a = ac && ac.list.find(x => x.id === el.dataset.id);
+    const pe = a && persons().find(x => (x.email || '').toLowerCase() === a.email);
+    if (pe) await mutateProject(el.dataset.k, d => { d.equipe = (d.equipe || []).filter(m => m.personId !== pe.id); }, `a retiré ${pe.nom} de l'équipe`);
+    S.access = null; S.paccess = null;
+  }, 'Accès retiré'); },
   revokeAccess: el => { if (confirm(`Retirer l'accès de ${el.dataset.n} ?`)) act(async () => { try { await store.revoke(el.dataset.id); } catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent retirer des accès.' }; throw e; } S.access = null; }, 'Accès retiré'); }
 };
 
@@ -1298,7 +1386,7 @@ setInterval(async () => {
   if (document.hidden || !S.loaded || document.getElementById('modal-root').innerHTML) return;
   if (document.activeElement && ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
   try {
-    const list = await store.listProjects();
+    const list = await store.listProjects(S.ann.index);
     let changed = false;
     list.forEach(p => { const c = S.projects.get(p.key); if (!c || c.etag !== p.etag) { S.projects.set(p.key, p); changed = true; } });
     if (changed) render();
