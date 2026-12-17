@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 22;
+const APP_VERSION = 23;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -61,6 +61,9 @@ const ICON = {
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
   mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/>',
+  down: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+  video: '<path d="M15 10l4.55-2.28A1 1 0 0 1 21 8.62v6.76a1 1 0 0 1-1.45.9L15 14M5 18h8a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2H5a2 2 0 0 0-2-2v8a2 2 0 0 0 2 2z"/>',
+  pin: '<path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
   chev: '<path d="M6 9l6 6 6-6"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
   refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/>'
@@ -488,11 +491,15 @@ window.addEventListener('hashchange', () => {
   const prev = S.route;
   S.route = parseRoute();
   if (S.route.name === 'projet' && S.route.key !== prev.key) { delete S.prevSeen[S.route.key]; enterProject(S.route.key); }
-  if (S.route.name === 'projet' && S.route.tab && S.route.tab !== 'bord') { const v = TAB2VOLET[S.route.tab]; if (v) { S.volets.add(v); saveVolets(); S.scrollTo = v; } }
+  if (S.route.name === 'projet' && S.route.tab && S.route.tab !== 'bord') {
+    if (S.route.tab === 'reunions' && S.route.sub) S.selR[S.route.key] = S.route.sub;
+    const z = TAB2ZONE[S.route.tab], v = TAB2VOLET[S.route.tab];
+    if (z) S.scrollTo = z; else if (v) { S.volets.add(v); saveVolets(); S.scrollTo = 'v-' + v; }
+  }
   if (prev.name === 'projet' && (S.route.name !== 'projet' || S.route.key !== prev.key)) releaseLock(prev.key);
   if (S.route.name === 'projet') refreshProject(S.route.key);
   render();
-  if (S.scrollTo) { const el = document.getElementById('v-' + S.scrollTo); S.scrollTo = null; if (el) { el.scrollIntoView({ block: 'start' }); window.scrollBy(0, -70); return; } }
+  if (S.scrollTo) { const el = document.getElementById(S.scrollTo); S.scrollTo = null; if (el) { el.scrollIntoView({ block: 'start' }); window.scrollBy(0, -70); return; } }
   window.scrollTo(0, 0);
 });
 const go = h => { location.hash = h; };
@@ -863,9 +870,10 @@ function membreForm(key) {
   });
 }
 
-function uploadForm(key) {
+function uploadForm(key, dossier) {
   openForm({
     title: 'Déposer des documents',
+    values: dossier ? { dossier } : {},
     fields: [{ n: 'dossier', l: 'Ranger dans', t: 'select', o: DOC_DOSSIERS.map(x => [x, x]), full: true }, { n: 'files', l: 'Fichiers', t: 'file', multiple: true, req: true, full: true }],
     submit: 'Déposer',
     onSubmit: v => act(async () => {
@@ -1198,10 +1206,9 @@ function pHeader(p, tab) {
         <div class="meta"><span style="display:flex;align-items:center;gap:8px">${d.piloteId ? av(d.piloteId, 26) + `<span><b style="color:#101828">${esc(pname(d.piloteId))}</b> · pilote</span>` : 'Pilote à désigner'}</span>${d.debut || d.cible ? `<span style="display:flex;align-items:center;gap:6px">${ic('cal', 15)}${fmtD(d.debut)} → ${fmtD(d.cible)}</span>` : ''}${d.axe ? `<span>CAP 2031 · ${esc(d.axe)}</span>` : ''}
         ${ro ? '' : `<button class="btn sm" data-a="editProject">${ic('edit', 14)}Modifier</button>${(d.statut || 'actif') === 'actif' ? `<button class="btn sm" data-a="closeProject">${ic('check', 14)}Clôturer</button>` : ''}`}</div>
       </div>
+      <div class="pprog"><div class="hd" style="font-size:13px"><span class="muted">Avancement</span><b>${pr.done} / ${pr.total}</b></div>${bar(pr.pct, '#0F766E')}<span class="muted" style="font-size:12px">${pr.pct} % des tâches faites${(d.lots || []).length ? ' · ' + (d.lots || []).length + ' lots' : ''}</span></div>
       ${cd && (d.statut || 'actif') === 'actif' ? `<div class="count"><b>${cd}</b><span>${esc(d.libelleCible || 'avant l\'échéance')}<br>le ${esc(fmtLong(d.cible).replace(/^\S+ /, ''))}</span></div>` : ''}
     </div>
-    ${full ? `<div style="padding:0 26px 10px" class="hd"><b style="font-family:Montserrat;color:#1C1C68;font-size:15px">Avancement par lot</b><span class="muted" style="font-size:13px">${pr.done} / ${pr.total} tâches · ${pr.pct} %</span></div>
-    <div class="lots">${lots}${ro ? '' : '<button class="btn ghost" style="min-height:56px" data-a="newLot">+ Ajouter un lot</button>'}</div>` : ''}
   </section>`;
 }
 
@@ -1347,10 +1354,111 @@ function tPartenaires(p) {
   ${P.length ? `<div class="grid3">${P.map(x => `<section class="card" style="gap:6px;font-size:13.5px;${ro ? '' : 'cursor:pointer'}" ${ro ? '' : `data-a="editPart" data-id="${x.id}"`}><span class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase">${esc(x.type)}</span><b style="font-size:15px;color:#1C1C68">${esc(x.nom)}</b>${x.contact ? `<span>${esc(x.contact)}</span>` : ''}${x.tel ? `<a href="tel:${esc(x.tel)}">${esc(x.tel)}</a>` : ''}${x.email ? `<a href="mailto:${esc(x.email)}">${esc(x.email)}</a>` : ''}${x.note ? `<span class="muted">${esc(x.note)}</span>` : ''}</section>`).join('')}</div>` : empty('Aucun partenaire enregistré.')}`;
 }
 
-const VOLET_DEF = ['synthese', 'taches'];
-S.volets = (() => { try { const v = JSON.parse(localStorage.getItem('assdca_volets')); return new Set(Array.isArray(v) ? v : VOLET_DEF); } catch (e) { return new Set(VOLET_DEF); } })();
-const saveVolets = () => { try { localStorage.setItem('assdca_volets', JSON.stringify([...S.volets])); } catch (e) { /* stockage indisponible */ } };
-const TAB2VOLET = { bord: 'synthese', planning: 'planning', taches: 'taches', reunions: 'reunions', documents: 'documents', equipe: 'equipe', finances: 'finances', partenaires: 'partenaires', historique: 'historique' };
+S.volets = (() => { try { const v = JSON.parse(localStorage.getItem('assdca_volets2')); return new Set(Array.isArray(v) ? v : []); } catch (e) { return new Set(); } })();
+const saveVolets = () => { try { localStorage.setItem('assdca_volets2', JSON.stringify([...S.volets])); } catch (e) { /* stockage indisponible */ } };
+const TAB2VOLET = { bord: 'synthese', planning: 'planning', equipe: 'equipe', finances: 'finances', partenaires: 'partenaires', historique: 'historique' };
+const TAB2ZONE = { reunions: 'z-reunions', documents: 'z-documents', taches: 'z-taches' };
+S.selR = {}; S.allD = {}; S.docF = {}; S.lotF = {}; S.tSeg = {}; S.allR = {};
+
+const pEmail = id => { const x = person(id); return x && x.email ? x.email : ''; };
+const isoLocal = (dt, h) => `${dt}T${h || '09:00'}:00`;
+const plusH = (h, n) => { const [a, b] = (h || '09:00').split(':').map(Number); return `${pad(Math.min(23, a + n))}:${pad(b || 0)}`; };
+function meetLinks(r, p) {
+  const subj = `${r.titre || r.type} · ${p.data.nom}`;
+  const mails = (r.participants || []).map(pEmail).filter(Boolean);
+  const body = (r.odj || []).length ? 'Ordre du jour :\n' + r.odj.map((x, i) => `${i + 1}. ${x}`).join('\n') : '';
+  const st = isoLocal(r.date, r.heure), en = isoLocal(r.date, plusH(r.heure, 1));
+  const ol = `https://outlook.office.com/calendar/deeplink/compose?subject=${encodeURIComponent(subj)}&startdt=${encodeURIComponent(st)}&enddt=${encodeURIComponent(en)}&location=${encodeURIComponent(r.lieu || '')}&to=${encodeURIComponent(mails.join(','))}&body=${encodeURIComponent(body)}`;
+  const tm = `https://teams.microsoft.com/l/meeting/new?subject=${encodeURIComponent(subj)}&startTime=${encodeURIComponent(st)}&endTime=${encodeURIComponent(en)}&attendees=${encodeURIComponent(mails.join(','))}&content=${encodeURIComponent(body)}`;
+  return `<a class="btn sm" href="${ol}" target="_blank" rel="noopener">${ic('cal', 15)}Outlook</a><a class="btn sm" href="${tm}" target="_blank" rel="noopener">${ic('video', 15)}Teams</a>`;
+}
+const RST = { avenir: ['À venir', '#1C1C68', '#EEF0F8'], cr: ['CR saisi', '#067647', '#E3F4EA'], attente: ['CR attendu', '#93370D', '#FEF3DC'] };
+const rState = r => r.date >= today() ? 'avenir' : (r.pointsAbordes || (r.actions || []).length) ? 'cr' : 'attente';
+function zone(id, title, icon, count, right, body, extra = '') {
+  return `<section class="card zone" id="${id}" ${extra}><div class="zhd"><span class="vic">${ic(icon, 18)}</span><h2>${title}</h2><span class="zc">${count}</span><div class="chips" style="margin-left:auto">${right}</div></div>${body}</section>`;
+}
+
+function zReunions(p) {
+  const d = p.data, ro = !canEdit(p);
+  const all = (d.reunions || []).slice();
+  const up = all.filter(r => r.date >= today()).sort((a, b) => (a.date + (a.heure || '')).localeCompare(b.date + (b.heure || '')));
+  const past = all.filter(r => r.date < today()).sort((a, b) => b.date.localeCompare(a.date));
+  const ordered = [...up, ...past];
+  const sel = ordered.find(r => r.id === S.selR[p.key]) || up[0] || past[0];
+  const shown = S.allR[p.key] ? ordered : [...up.slice(0, 3), ...past.slice(0, Math.max(1, 4 - Math.min(3, up.length)))];
+  const more = ordered.length - shown.length;
+  const item = r => { const st = RST[rState(r)], on = sel && sel.id === r.id, [y, m, j] = r.date.split('-');
+    return `<button class="ritem${on ? ' on' : ''}" data-a="selR" data-id="${r.id}"><span class="db" style="background:${st[2]};color:${st[1]}">${j}<small>${MOIS[+m - 1]}</small></span><span class="t"><b>${esc(r.titre || r.type)}</b><small>${r.heure ? esc(r.heure.replace(':', ' h ')) : ''}${r.heure && r.lieu ? ' · ' : ''}${esc(r.lieu || '')}</small><span class="rst" style="background:${st[2]};color:${st[1]}">${st[0]}</span></span></button>`; };
+  const add = ro ? '' : `<button class="btn p sm" data-a="newReunion">${ic('plus', 15)}<span class="lbl">Nouvelle réunion</span></button>`;
+  if (!sel) return zone('z-reunions', 'Réunions', 'cal', 0, add, empty('Aucune réunion. Planifiez la première avec le bouton « Nouvelle réunion ».'));
+  const acts = sel.actions || [];
+  const T = tasksOf(d);
+  const detail = `<div class="rdet">
+    <div class="hd" style="align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px;min-width:0"><span class="muted" style="font-size:11.5px;font-weight:700;text-transform:uppercase">${esc(sel.type)}</span><b class="rtitle">${esc(sel.titre || sel.type)}</b>
+      <span class="muted" style="display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px"><span style="display:flex;gap:5px;align-items:center">${ic('cal', 14)}${esc(fmtLong(sel.date))}${sel.heure ? ' · ' + esc(sel.heure.replace(':', ' h ')) : ''}</span>${sel.lieu ? `<span style="display:flex;gap:5px;align-items:center">${ic('pin', 14)}${esc(sel.lieu)}</span>` : ''}</span></div>
+      <div class="chips">${sel.date >= today() ? meetLinks(sel, p) : ''}${ro ? '' : `<button class="btn sm" data-a="editReunion" data-id="${sel.id}" aria-label="Modifier la réunion">${ic('edit', 14)}</button>`}</div></div>
+    <div><span class="rlab">Participants</span><div class="chips" style="margin-top:6px">${(sel.participants || []).map(id => `<span class="pchip">${av(id, 22)}${esc(pname(id))}</span>`).join('')}${sel.invites ? `<span class="pchip" style="padding-left:10px">${esc(sel.invites)}</span>` : ''}${!(sel.participants || []).length && !sel.invites ? '<span class="muted" style="font-size:13px">Non renseignés.</span>' : ''}</div></div>
+    <div><span class="rlab">Ordre du jour</span>${(sel.odj || []).length ? `<ol style="margin:6px 0 0;padding-left:20px;line-height:1.7;font-size:13.5px">${sel.odj.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : '<p class="muted" style="margin:4px 0 0;font-size:13px">Non renseigné.</p>'}</div>
+    ${sel.date < today() || sel.pointsAbordes ? `<div><span class="rlab">Points abordés</span><textarea class="ta" id="cr" rows="3" style="margin-top:6px" placeholder="Synthèse des échanges" ${ro ? 'disabled' : ''}>${esc(sel.pointsAbordes || '')}</textarea>${ro ? '' : `<div style="display:flex;justify-content:flex-end;margin-top:6px"><button class="btn sm" data-a="saveCR" data-id="${sel.id}">Enregistrer</button></div>`}</div>` : ''}
+    <div><span class="rlab">Actions décidées → tâches</span>
+      ${acts.map(a => { const t = a.tacheId && T.find(x => x.id === a.tacheId); const done = t && t.statut === 'termine';
+        return `<div class="row">${t ? `<input type="checkbox" class="check" data-chg="toggleTask" data-k="${p.key}" data-t="${t.id}"${done ? ' checked' : ''}${ro ? ' disabled' : ''} aria-label="Terminée">` : `<span style="width:20px"></span>`}<span class="t" ${ro ? '' : `data-a="editAction" data-r="${sel.id}" data-id="${a.id}" style="cursor:pointer"`}><b style="font-weight:600;${done ? 'text-decoration:line-through;color:#475467' : ''}">${esc(a.texte)}</b><small>${t ? 'tâche créée' : 'pas encore de tâche'}</small></span>${a.respId ? av(a.respId, 24) : ''}<span class="muted" style="font-size:12.5px">${fmtDs(a.echeance)}</span></div>`; }).join('') || '<p class="muted" style="margin:4px 0 0;font-size:13px">Aucune action pour le moment.</p>'}
+      ${ro ? '' : `<button class="btn ghost sm" style="margin-top:8px" data-a="newAction" data-id="${sel.id}">+ Ajouter une action</button>`}</div>
+    ${ro ? '' : `<button class="drop" data-a="upload" data-v="Réunions">${ic('upload', 18, '#1C1C68')}<span><b>Déposer le compte rendu ou une pièce</b> · rangé dans Documents › Réunions</span></button>`}
+  </div>`;
+  return zone('z-reunions', 'Réunions', 'cal', all.length, add, `<div class="rgrid"><div class="rlist">${shown.map(item).join('')}${more > 0 ? `<button class="btn ghost sm" data-a="allR">Toutes les réunions (${ordered.length})</button>` : S.allR[p.key] && ordered.length > 4 ? '<button class="btn ghost sm" data-a="allR">Réduire la liste</button>' : ''}</div>${detail}</div>`);
+}
+
+const EXT = { pdf: ['PDF', '#B42318', '#FDECEA'], doc: ['DOC', '#1D4ED8', '#E6EEFC'], docx: ['DOCX', '#1D4ED8', '#E6EEFC'], xls: ['XLS', '#067647', '#E3F4EA'], xlsx: ['XLSX', '#067647', '#E3F4EA'], csv: ['CSV', '#067647', '#E3F4EA'], ppt: ['PPT', '#B54708', '#FEF0E1'], pptx: ['PPTX', '#B54708', '#FEF0E1'], jpg: ['JPG', '#6941C6', '#F4EBFF'], jpeg: ['JPG', '#6941C6', '#F4EBFF'], png: ['PNG', '#6941C6', '#F4EBFF'] };
+function zDocuments(p) {
+  const docs = S.docs[p.key], ro = !canEdit(p);
+  const add = (ro ? '' : `<button class="btn p sm" data-a="upload">${ic('upload', 15)}Déposer</button>`) + `<button class="btn sm" data-a="reloadDocs" aria-label="Actualiser">${ic('refresh', 14)}</button>`;
+  if (!docs) { loadDocs(p.key); return zone('z-documents', 'Documents', 'folder', '…', add, empty('Chargement des documents…')); }
+  const dossiers = [...DOC_DOSSIERS, ...[...new Set(docs.map(f => f.dossier || 'Racine'))].filter(x => !DOC_DOSSIERS.includes(x))];
+  const cnt = g => docs.filter(f => (f.dossier || 'Racine') === g).length;
+  const cur = S.docF[p.key] || '';
+  const list = docs.filter(f => !cur || (f.dossier || 'Racine') === cur).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const shown = S.allD[p.key] ? list : list.slice(0, 8);
+  const row = f => { const e = EXT[(f.name.split('.').pop() || '').toLowerCase()] || [(f.name.split('.').pop() || '?').slice(0, 4).toUpperCase(), '#475467', '#F2F4F7'];
+    return `<a class="drow" href="${esc(f.webUrl || '#')}" target="_blank" rel="noopener"><span class="ext" style="background:${e[2]};color:${e[1]}">${esc(e[0])}</span><span class="t"><b>${esc(f.name)}</b><small>${esc(f.dossier || 'Racine')}${f.date ? ' · ' + fmtD(f.date.slice(0, 10)) : ''}</small></span>${ic('down', 16, '#475467')}</a>`; };
+  return zone('z-documents', 'Documents', 'folder', docs.length, add, `<div class="dfold">${['', ...dossiers].map(g => `<button class="fchip${cur === g ? ' on' : ''}" data-a="docF" data-v="${esc(g)}">${g || 'Tous'}<span>${g ? cnt(g) : docs.length}</span></button>`).join('')}</div>
+    <div>${shown.map(row).join('') || empty(cur ? 'Aucun document dans ce dossier.' : 'Aucun document. Déposez le premier avec le bouton « Déposer ».')}</div>
+    ${list.length > 8 ? `<button class="btn ghost sm" data-a="docsAll">${S.allD[p.key] ? 'Réduire la liste' : `Voir les ${list.length} documents`}</button>` : ''}`);
+}
+
+function tcard(t, p) {
+  const ro = !canEdit(p), lot = (p.data.lots || []).find(l => l.id === t.lotId), ck = t.checklist || [];
+  return `<div class="kc${t.statut === 'termine' ? ' isdone' : ''}" draggable="${!ro}" data-drag="${p.key}|${t.id}" data-a="editTask" data-k="${p.key}" data-t="${t.id}"><b>${esc(t.titre)}</b>${lot ? `<span style="font-size:11.5px;font-weight:700;color:#0F766E">${esc(lot.nom)}</span>` : ''}${t.statut === 'attente' ? '<span style="font-size:11.5px;font-weight:700;color:#93370D">En attente</span>' : ''}
+    <div class="ln"><span style="display:flex;align-items:center;gap:6px">${t.respId ? av(t.respId, 22) : ''}${ck.length ? `${ic('check', 12)} ${ck.filter(c => c.fait).length}/${ck.length}` : ''}</span><span class="${isLate(t) ? 'late' : ''}">${fmtDs(t.echeance)}</span></div></div>`;
+}
+function zTaches(p) {
+  const d = p.data, ro = !canEdit(p);
+  const lf = S.lotF[p.key] || '';
+  const all = tasksOf(d), T = all.filter(t => !lf || (lf === '_' ? !t.lotId : t.lotId === lf));
+  const late = T.filter(isLate), notLate = t => !isLate(t);
+  const cols = [
+    ['afaire', 'À faire', '#98A2B3', T.filter(t => (t.statut || 'afaire') === 'afaire' && notLate(t))],
+    ['encours', 'En cours', '#1D4ED8', T.filter(t => (t.statut === 'encours' || t.statut === 'attente') && notLate(t))],
+    ['', 'En retard', '#B42318', late],
+    ['termine', 'Terminées', '#067647', T.filter(t => t.statut === 'termine').sort((a, b) => (b.termineLe || '').localeCompare(a.termineLe || ''))]
+  ];
+  const byE = (a, b) => (a.echeance || '9').localeCompare(b.echeance || '9');
+  const kan = cols.map(([st, l, c, xs]) => { const items = st === 'termine' ? xs : xs.slice().sort(byE); const sh = items.slice(0, st === 'termine' ? 5 : 12);
+    return `<section class="kcol" ${st ? `data-drop="${st}"` : ''}><h3 style="display:flex;align-items:center;gap:8px;text-transform:none;font-size:13.5px"><span style="width:9px;height:9px;border-radius:50%;background:${c}"></span>${l}<span class="muted" style="font-weight:400">${xs.length}</span></h3>
+      ${sh.map(t => tcard(t, p)).join('')}${items.length > sh.length ? `<span class="muted" style="font-size:12.5px;padding:0 4px">et ${items.length - sh.length} autres</span>` : ''}
+      ${!ro && (st === 'afaire' || st === 'encours') ? `<button class="btn ghost sm" data-a="newTask" data-lot="${lf && lf !== '_' ? lf : ''}">+ Tâche</button>` : ''}</section>`; }).join('');
+  const seg = S.tSeg[p.key] || 'afaire';
+  const segs = [['afaire', 'À faire', T.filter(t => t.statut !== 'termine').length], ['retard', 'En retard', late.length], ['termine', 'Faites', T.filter(t => t.statut === 'termine').length]];
+  const mlist = (seg === 'retard' ? late : seg === 'termine' ? T.filter(t => t.statut === 'termine') : T.filter(t => t.statut !== 'termine')).slice().sort(byE);
+  const lots = d.lots || [];
+  const filt = lots.length ? `<div class="dfold">${[['', 'Tous les lots'], ...lots.map(l => [l.id, l.nom]), ...(all.some(t => !t.lotId) ? [['_', 'Sans lot']] : [])].map(([v, l]) => `<button class="fchip${lf === v ? ' on' : ''}" data-a="lotF" data-v="${v}">${esc(l)}</button>`).join('')}</div>` : '';
+  const add = ro ? '' : `<button class="btn p sm" data-a="newTask" data-lot="${lf && lf !== '_' ? lf : ''}">${ic('plus', 15)}<span class="lbl">Nouvelle tâche</span></button>`;
+  return zone('z-taches', 'Tâches', 'check', all.length, add, `${filt}
+    <div class="kanban hide-m">${kan}</div>
+    <div class="only-mb"><div class="seg">${segs.map(([k, l, n]) => `<button class="${seg === k ? 'on' : ''}" data-a="tSeg" data-v="${k}">${l} ${n}</button>`).join('')}</div>
+      <div>${mlist.slice(0, 15).map(t => taskRow(t, p)).join('') || empty('Aucune tâche ici.')}</div>${mlist.length > 15 ? `<span class="muted" style="font-size:12.5px">et ${mlist.length - 15} autres</span>` : ''}</div>
+    ${ro ? '' : '<p class="muted hide-m" style="margin:0;font-size:12.5px">Faites glisser une carte pour changer son statut. Un clic l\'ouvre.</p>'}`);
+}
 
 function tSynthese(p) {
   const d = p.data, pr = progress(d), ro = !canEdit(p);
@@ -1391,28 +1499,26 @@ function volet(id, title, icon, summary, body) {
 function vProjet() {
   const p = S.projects.get(S.route.key);
   if (!p) return shell(empty('Projet introuvable. Il a peut-être été déplacé dans SharePoint. <a href="#/">Retour au tableau de bord</a>'), '');
-  const d = p.data, T = tasksOf(d);
-  const openT = T.filter(t => t.statut !== 'termine').length, lateT = T.filter(isLate).length;
-  const R = d.reunions || [], upR = R.filter(r => r.date >= today()).length;
+  const d = p.data;
   const F = d.financements || [], finOk = F.filter(f => f.statut === 'accorde' || f.statut === 'verse').reduce((a, f) => a + (Number(f.montant) || 0), 0);
   const team = (d.equipe || []).filter(m => m.personId !== d.piloteId).length + (d.piloteId ? 1 : 0);
-  const docs = S.docs[p.key];
-  const last = (d.historique || [])[0];
-  const lastQ = last ? new Date(last.q) : null;
+  const last = (d.historique || [])[0], lastQ = last ? new Date(last.q) : null;
   const pl = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
   const crumb = `<a href="#/">Tableau de bord</a> › ${esc(d.pole || '')} › <b>${esc(d.nom)}</b>`;
-  const allOpen = ['synthese', 'taches', 'planning', 'reunions', 'documents', 'equipe', 'finances', 'partenaires', 'historique'];
+  const SEC = [
+    ['synthese', 'Point pour le CA', 'grid', `${METEO[d.meteo || 'ok'][0]}${d.bilan ? ' · bilan saisi' : ''}`, () => tSynthese(p)],
+    ['planning', 'Rétroplanning', 'layers', `${pl((d.lots || []).length, 'lot')} · ${pl((d.jalons || []).length, 'jalon')}`, () => tPlanning(p)],
+    ['equipe', 'Équipe', 'users', pl(team, 'personne'), () => tEquipe(p)],
+    ['finances', 'Finances', 'file', `${eur(finOk)} obtenus${Number(d.financementsVises) ? ' sur ' + eur(d.financementsVises) : ''}`, () => tFinances(p)],
+    ['partenaires', 'Partenaires', 'users', pl((d.partenaires || []).length, 'partenaire'), () => tPartenaires(p)],
+    ['historique', 'Historique', 'clock', lastQ ? `dernière modification le ${pad(lastQ.getDate())}/${pad(lastQ.getMonth() + 1)} par ${esc(last.par)}` : '', () => `<div style="display:flex;flex-direction:column;gap:12px">${histList(d, 200)}</div>`]
+  ];
   return shell(pHeader(p, 'bord') + newsBanner(p) + `
-  <div class="hd" style="justify-content:flex-end;margin-bottom:-8px"><div class="chips"><button class="btn sm" data-a="voletsAll" data-v="1">Tout déplier</button><button class="btn sm" data-a="voletsAll" data-v="0">Tout replier</button></div></div>
-  ${volet('synthese', 'Synthèse', 'grid', `${METEO[d.meteo || 'ok'][0]} · ${progress(d).pct} %`, () => tSynthese(p))}
-  ${volet('taches', 'Tâches', 'check', `${pl(openT, 'en cours')}${lateT ? ` · <span class="late">${lateT} en retard</span>` : ''}`, () => tTaches(p))}
-  ${volet('planning', 'Rétroplanning', 'layers', `${pl((d.lots || []).length, 'lot')} · ${pl((d.jalons || []).length, 'jalon')}`, () => tPlanning(p))}
-  ${volet('reunions', 'Réunions', 'cal', `${upR} à venir · ${R.length} au total`, () => tReunions(p))}
-  ${volet('documents', 'Documents', 'folder', docs ? pl(docs.length, 'document') : 'ouvrir pour afficher', () => tDocuments(p))}
-  ${volet('equipe', 'Équipe', 'users', pl(team, 'personne'), () => tEquipe(p))}
-  ${volet('finances', 'Finances', 'file', `${eur(finOk)} obtenus${Number(d.financementsVises) ? ' sur ' + eur(d.financementsVises) : ''}`, () => tFinances(p))}
-  ${volet('partenaires', 'Partenaires', 'users', pl((d.partenaires || []).length, 'partenaire'), () => tPartenaires(p))}
-  ${volet('historique', 'Historique', 'clock', lastQ ? `dernière modification le ${pad(lastQ.getDate())}/${pad(lastQ.getMonth() + 1)} par ${esc(last.par)}` : '', () => `<div style="display:flex;flex-direction:column;gap:12px">${histList(d, 200)}</div>`)}`, crumb);
+  <nav class="jump only-mb" aria-label="Aller à">${[['z-reunions', 'Réunions', 'cal'], ['z-documents', 'Documents', 'folder'], ['z-taches', 'Tâches', 'check']].map(([id, l, i]) => `<button data-a="jump" data-v="${id}">${ic(i, 15)}${l}</button>`).join('')}</nav>
+  <div class="fgrid">${zReunions(p)}${zDocuments(p)}</div>
+  ${zTaches(p)}
+  <div class="also"><b>Aussi dans ce projet</b>${SEC.map(([id, l]) => `<button class="fchip${S.volets.has(id) ? ' on' : ''}" data-a="openVolet" data-v="${id}">${l}</button>`).join('')}</div>
+  ${SEC.map(([id, l, i, sm, b]) => volet(id, l, i, sm, b)).join('')}`, crumb);
 }
 
 /* ---------- Paramètres et accès ---------- */
@@ -1613,7 +1719,7 @@ const A = {
   editAction: el => actionForm(K(), el.dataset.r, P().data.reunions.find(r => r.id === el.dataset.r).actions.find(a => a.id === el.dataset.id)),
   meteo: el => act(() => mutateProject(K(), d => { d.meteo = el.dataset.v; }, `a indiqué la météo « ${METEO[el.dataset.v][0]} »`)),
   savePoint: () => { const f = document.getElementById('faits').value, a = document.getElementById('attention').value; act(() => mutateProject(K(), d => { d.faitsMarquants = f; d.pointsAttention = a; d.pointMaj = today(); }, 'a mis à jour le point d\'avancement'), 'Point d\'avancement enregistré'); },
-  upload: () => uploadForm(K()),
+  upload: el => uploadForm(K(), el && el.dataset.v),
   reloadDocs: () => { delete S.docs[K()]; render(); },
   newMembre: () => membreForm(K()),
   removeMembre: el => { if (confirm('Retirer cette personne de l\'équipe ? Elle n\'aura plus accès à ce projet.')) act(async () => { await mutateProject(K(), d => { d.equipe = (d.equipe || []).filter(m => m.personId !== el.dataset.id); }, `a retiré ${pname(el.dataset.id)} de l'équipe`); await unshareProject(K(), el.dataset.id); }, 'Membre retiré'); },
@@ -1629,6 +1735,14 @@ const A = {
   goP: el => go(`#/projet/${el.dataset.k}`),
   print: () => { buildPrint(); setTimeout(() => window.print(), 300); },
   addAccess: () => accessForm(),
+  selR: el => { S.selR[K()] = el.dataset.id; render(); },
+  allR: () => { S.allR[K()] = !S.allR[K()]; render(); },
+  docF: el => { S.docF[K()] = el.dataset.v; render(); },
+  docsAll: () => { S.allD[K()] = !S.allD[K()]; render(); },
+  lotF: el => { S.lotF[K()] = el.dataset.v; render(); },
+  tSeg: el => { S.tSeg[K()] = el.dataset.v; render(); },
+  jump: el => { const x = document.getElementById(el.dataset.v); if (x) { x.scrollIntoView({ block: 'start' }); window.scrollBy(0, -70); } },
+  openVolet: el => { const v = el.dataset.v; S.volets.add(v); saveVolets(); render(); const x = document.getElementById('v-' + v); if (x) { x.scrollIntoView({ block: 'start' }); window.scrollBy(0, -70); } },
   toggleVolet: el => { const v = el.dataset.v; if (S.volets.has(v)) S.volets.delete(v); else S.volets.add(v); saveVolets(); render(); },
   voletsAll: el => { S.volets = new Set(el.dataset.v === '1' ? ['synthese', 'taches', 'planning', 'reunions', 'documents', 'equipe', 'finances', 'partenaires', 'historique'] : []); saveVolets(); render(); },
   closeProject: () => closeForm(K()),
