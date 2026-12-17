@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 14;
+const APP_VERSION = 15;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -1256,13 +1256,15 @@ async function loadAccess() {
   S.accessLoading = false;
   if (S.route.name === 'parametres') render();
 }
+const byEmail = em => em ? persons().find(x => (x.email || '').toLowerCase() === em.toLowerCase()) : null;
+const personLink = (nom, email) => { const pe = byEmail(email); return pe ? `<a href="#/personne/${pe.id}" style="font-weight:600">${esc(nom)}</a>` : esc(nom); };
 function vParametres() {
   if (!S.access && !S.accessLoading) loadAccess();
   const list = (S.access || []).slice().sort((a, b) => (a.type === 'user' ? 0 : 1) - (b.type === 'user' ? 0 : 1) || a.nom.localeCompare(b.nom, 'fr'));
   const rows = list.map(a => {
     const mine = a.email && a.email === S.user.email;
     const editable = !a.inherited && a.type !== 'link' && !a.roles.includes('owner') && !mine;
-    const who = a.type === 'group' ? `${esc(a.nom)}<br><small class="muted">Groupe</small>` : a.type === 'link' ? `${esc(a.nom)}<br><small class="muted">Toute personne disposant du lien</small>` : `${esc(a.nom)}${mine ? ' (vous)' : ''}${a.email ? `<br><small class="muted">${esc(a.email)}</small>` : ''}`;
+    const who = a.type === 'group' ? `${esc(a.nom)}<br><small class="muted">Groupe</small>` : a.type === 'link' ? `${esc(a.nom)}<br><small class="muted">Toute personne disposant du lien</small>` : `${personLink(a.nom, a.email)}${mine ? ' (vous)' : ''}${a.email ? `<br><small class="muted">${esc(a.email)}</small>` : ''}${a.email && !byEmail(a.email) ? `<br><button class="btn sm" style="margin-top:6px" data-a="createFiche" data-email="${esc(a.email)}" data-nom="${esc(a.nom)}">${ic('plus', 13)}Créer sa fiche</button>` : ''}`;
     const droit = editable ? `<select data-chg="setRole" data-id="${esc(a.id)}" style="min-height:36px;border:1px solid #D0D5DD;border-radius:8px;padding:0 8px">${opts([['write', 'Modification'], ['read', 'Lecture']], a.roles.includes('write') ? 'write' : 'read')}</select>` : ROLE_L(a.roles);
     return `<tr><td>${who}</td><td>${droit}</td><td>${a.inherited ? '<span class="muted">Hérité du dossier parent</span>' : 'Direct'}</td><td style="text-align:right;white-space:nowrap">${a.type === 'user' && !mine ? inviteBtn(a.email, a.nom, true) + ' ' : ''}${editable ? `<button class="btn sm d" data-a="revokeAccess" data-id="${esc(a.id)}" data-n="${esc(a.nom)}">Retirer</button>` : ''}</td></tr>`;
   }).join('');
@@ -1273,7 +1275,7 @@ function vParametres() {
     ${S.accessErr ? `<div style="padding:0 20px 20px">${empty(esc(S.accessErr))}</div>` : !S.access ? `<div style="padding:0 20px 20px">${empty('Chargement des accès…')}</div>` : `${(S.access || []).some(a => a.inherited) ? `<div class="lock" style="margin:0 20px 12px">${ic('alert', 18)}<span>Des accès sont <b>hérités du site SharePoint</b> : ces personnes voient tous les projets. Pour que chacun ne voie que ses projets, arrête l'héritage une fois dans SharePoint (dossier « Projets ASSDCA » › Gérer l'accès › Avancé › Arrêter l'héritage des autorisations), puis retire les groupes du site.</span></div>` : ''}<h3 style="font-size:14px;padding:4px 20px 8px">Administrateurs · accès à tous les projets</h3><div class="scroll"><table class="t"><thead><tr><th>Personne</th><th>Droit</th><th>Origine</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`}
   </section>
   ${S.paccess ? `<section class="card flush"><div class="hd" style="padding:18px 20px 4px"><h2>Accès par projet</h2></div><p class="muted" style="margin:0;padding:0 20px 12px;font-size:13px">Chaque personne ne voit que les projets auxquels elle a accès. Ajouter quelqu'un à l'équipe d'un projet lui ouvre l'accès ; l'en retirer le lui ferme.</p>
-    <div class="scroll"><table class="t"><thead><tr><th>Projet</th><th>Personnes ayant accès</th></tr></thead><tbody>${S.paccess.map(({ p, list }) => `<tr><td><a href="#/projet/${p.key}/equipe"><b>${esc(p.data.nom)}</b></a></td><td><div class="chips">${list.map(a => `<span class="chip" style="background:#EEF0F8;color:#1C1C68">${esc(a.nom)} · ${ROLE_L(a.roles)}${a.email ? `<button data-a="invite" data-email="${esc(a.email)}" data-nom="${esc(a.nom)}" aria-label="Envoyer l'invitation à ${esc(a.nom)}" title="Envoyer l'invitation" style="border:0;background:none;color:#1C1C68;cursor:pointer;padding:0 0 0 6px;display:inline-flex">${ic('mail', 14)}</button>` : ''}<button data-a="revokeP" data-k="${p.key}" data-id="${esc(a.id)}" data-n="${esc(a.nom)}" aria-label="Retirer l'accès de ${esc(a.nom)}" style="border:0;background:none;color:#B42318;font-weight:800;cursor:pointer;padding:0 0 0 4px">×</button></span>`).join('') || '<span class="muted">Administrateurs seulement</span>'}</div></td></tr>`).join('')}</tbody></table></div></section>` : ''}
+    <div class="scroll"><table class="t"><thead><tr><th>Projet</th><th>Personnes ayant accès</th></tr></thead><tbody>${S.paccess.map(({ p, list }) => `<tr><td><a href="#/projet/${p.key}/equipe"><b>${esc(p.data.nom)}</b></a></td><td><div class="chips">${list.map(a => `<span class="chip" style="background:#EEF0F8;color:#1C1C68">${byEmail(a.email) ? `<a href="#/personne/${byEmail(a.email).id}" style="color:#1C1C68">${esc(a.nom)}</a>` : esc(a.nom)} · ${ROLE_L(a.roles)}${a.email ? `<button data-a="invite" data-email="${esc(a.email)}" data-nom="${esc(a.nom)}" aria-label="Envoyer l'invitation à ${esc(a.nom)}" title="Envoyer l'invitation" style="border:0;background:none;color:#1C1C68;cursor:pointer;padding:0 0 0 6px;display:inline-flex">${ic('mail', 14)}</button>` : ''}<button data-a="revokeP" data-k="${p.key}" data-id="${esc(a.id)}" data-n="${esc(a.nom)}" aria-label="Retirer l'accès de ${esc(a.nom)}" style="border:0;background:none;color:#B42318;font-weight:800;cursor:pointer;padding:0 0 0 4px">×</button></span>`).join('') || '<span class="muted">Administrateurs seulement</span>'}</div></td></tr>`).join('')}</tbody></table></div></section>` : ''}
   <section class="card"><h2>Votre compte</h2>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between"><span style="display:flex;align-items:center;gap:12px">${av(S.user.nom, 40)}<span><b>${esc(S.user.nom)}</b><br><span class="muted" style="font-size:13px">${esc(S.user.email)}</span></span></span>${DEMO ? '<button class="btn" data-a="resetDemo">Effacer les données de démonstration</button>' : `<button class="btn d" data-a="logout">${ic('logout', 16)}Se déconnecter</button>`}</div>
   </section>
@@ -1450,6 +1452,11 @@ const A = {
   goP: el => go(`#/projet/${el.dataset.k}`),
   print: () => { buildPrint(); setTimeout(() => window.print(), 300); },
   addAccess: () => accessForm(),
+  createFiche: el => act(async () => {
+    const email = el.dataset.email.toLowerCase();
+    await mutateAnn(a => { if (!a.personnes.some(x => (x.email || '').toLowerCase() === email)) a.personnes.push({ id: uid(), nom: el.dataset.nom, email, statut: '', fonction: '' }); });
+    go(`#/personne/${byEmail(email).id}`);
+  }, 'Fiche créée'),
   forceUpdate: async () => { try { sessionStorage.removeItem('assdca_maj'); } catch (e) { /* rien */ } const v = APP_VERSION; await checkUpdate(); setTimeout(() => { if (APP_VERSION === v && !document.getElementById('maj')) toast('Vous avez déjà la dernière version.'); }, 800); },
   openPerson: el => go(`#/personne/${el.dataset.id}`),
   linkProject: el => linkProjectForm(el.dataset.id),
