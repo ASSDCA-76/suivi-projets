@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 15;
+const APP_VERSION = 16;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -687,9 +687,6 @@ function personForm(pe) {
       { n: 'statut', l: 'Statut', t: 'select', o: [['', '—'], ...PERS_STATUTS.map(x => [x, x])] },
       { n: 'fonction', l: 'Fonction' },
       { n: 'pole', l: 'Pôle de rattachement', t: 'select', o: [['', '—'], ...Object.keys(POLES).map(x => [x, x])] },
-      { n: 'tel', l: 'Téléphone', t: 'tel' },
-      { n: 'arrivee', l: 'Arrivée dans l\'association', t: 'date' },
-      { n: 'competences', l: 'Compétences, disponibilités', t: 'textarea', full: true, rows: 2, ph: 'Permis B, PSE2, disponible le week-end…' },
       { n: 'notes', l: 'Notes', t: 'textarea', full: true, rows: 2 }
     ],
     values: pe || {},
@@ -938,7 +935,7 @@ function vPersonnes() {
     return `<tr class="click" data-a="openPerson" data-id="${p.id}"><td><span style="display:flex;align-items:center;gap:10px">${av(p.id, 30)}<b>${esc(p.nom)}</b></span></td><td>${esc(p.statut || '')}</td><td>${esc(p.fonction || '')}</td><td>${aff(p.id).length}</td><td>${o.length}${l ? ` · <span class="late">${l} en retard</span>` : ''}</td></tr>`;
   }).join('');
   const detail = sel ? `<section class="card"><div style="display:flex;gap:12px;align-items:center">${av(sel.id, 46)}<div style="flex:1"><h2 style="font-size:17px">${esc(sel.nom)}</h2><span class="muted">${esc([sel.fonction, sel.statut].filter(Boolean).join(' · '))}</span></div><div class="chips">${sel.id !== S.meId ? inviteBtn(sel.email, sel.nom, false) : ''}<button class="btn sm" data-a="editPerson" data-id="${sel.id}">${ic('edit', 14)}Modifier</button></div></div>
-    <div style="font-size:13px;display:flex;flex-direction:column;gap:4px">${sel.email ? `<a href="mailto:${esc(sel.email)}">${esc(sel.email)}</a>` : ''}${sel.tel ? `<a href="tel:${esc(sel.tel)}">${esc(sel.tel)}</a>` : ''}</div>
+    <div style="font-size:13px;display:flex;flex-direction:column;gap:4px">${sel.email ? `<a href="mailto:${esc(sel.email)}">${esc(sel.email)}</a>` : ''}</div>
     <b style="color:#1C1C68">Affecté à</b>${aff(sel.id).map(p => `<a href="#/projet/${p.key}" style="display:flex;justify-content:space-between;font-size:13.5px;text-decoration:none"><span>${esc(p.data.nom)}</span><span class="muted">${p.data.piloteId === sel.id ? 'pilote' : esc(((p.data.equipe || []).find(m => m.personId === sel.id) || {}).role || 'membre')}</span></a>`).join('') || '<span class="muted">Aucun projet.</span>'}
     <b style="color:#1C1C68">Tâches ouvertes</b><div>${open(sel.id).slice(0, 8).map(x => taskRow(x.t, x.p, true)).join('') || '<span class="muted">Aucune.</span>'}</div></section>` : '';
   return shell(`<div class="pagehd"><div><h1>Personnes</h1><p>Annuaire commun à tous les projets</p></div><div class="chips"><a href="#/parametres" class="btn">${ic('settings', 16)}Gérer les accès</a><button class="btn p" data-a="newPerson">${ic('plus', 16)}Ajouter à l'annuaire</button></div></div>
@@ -1019,11 +1016,9 @@ function vPersonne() {
     <div class="r">
       <section class="card"><h2>Coordonnées</h2>
         ${info('E-mail', pe.email ? `<a href="mailto:${esc(pe.email)}">${esc(pe.email)}</a>` : '')}
-        ${info('Téléphone', pe.tel ? `<a href="tel:${esc(pe.tel)}">${esc(pe.tel)}</a>` : '')}
-        ${info('Arrivée dans l\'association', pe.arrivee ? esc(fmtD(pe.arrivee)) : '')}
-        ${!pe.email && !pe.tel && !pe.arrivee ? '<span class="muted">Non renseignées.</span>' : ''}
+        ${!pe.email ? '<span class="muted">Aucun e-mail renseigné.</span>' : ''}
       </section>
-      ${pe.competences || pe.notes ? `<section class="card"><h2>À savoir</h2>${info('Compétences, disponibilités', esc(pe.competences || ''))}${info('Notes', esc(pe.notes || ''))}</section>` : ''}
+      ${pe.notes ? `<section class="card"><h2>Notes</h2><span style="white-space:pre-line">${esc(pe.notes)}</span></section>` : ''}
       <section class="card"><h2>Prochaines réunions</h2><div>${reus.slice(0, 5).map(({ r, p }) => `<a class="row rowlink" href="#/projet/${p.key}/reunions/${r.id}">${dateBox(r.date)}<span class="t"><b>${esc(r.titre || r.type)}</b><small>${esc(p.data.nom)}</small></span></a>`).join('') || '<span class="muted">Aucune réunion prévue.</span>'}</div></section>
     </div>
   </div>`, `<a href="#/personnes">Personnes</a> › <b>${esc(pe.nom)}</b>`);
