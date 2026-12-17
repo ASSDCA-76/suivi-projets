@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 10;
+const APP_VERSION = 11;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -58,6 +58,7 @@ const ICON = {
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/>',
   print: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
   refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/>'
 };
@@ -709,6 +710,31 @@ async function unshareProject(key, personId) {
     for (const a of ps.filter(a => !a.inherited && a.email === pe.email.toLowerCase() && !a.roles.includes('owner'))) await store.revoke(a.id, key);
   } catch (e) { /* droits insuffisants : l'accès reste à retirer dans SharePoint */ }
 }
+function sendInvite(email, nom, all) {
+  if (!email) { toast('Cette personne n\'a pas d\'e-mail dans l\'annuaire.', true); return; }
+  const pe = persons().find(x => (x.email || '').toLowerCase() === email.toLowerCase());
+  const projs = all ? [] : activeProjects().filter(p => pe && (p.data.piloteId === pe.id || (p.data.equipe || []).some(m => m.personId === pe.id))).map(p => p.data.nom);
+  const me = person(S.meId);
+  const prenom = String(nom || '').split(' ')[0];
+  const body = [
+    `Bonjour ${prenom},`, '',
+    all ? 'Vous avez désormais accès à l\'application de suivi des projets de l\'ASSDCA, pour l\'ensemble des projets.'
+      : projs.length ? `Vous avez désormais accès à l'application de suivi des projets de l'ASSDCA, pour ${projs.length > 1 ? 'les projets suivants' : 'le projet suivant'} :\n${projs.map(n => '- ' + n).join('\n')}`
+        : 'Vous avez désormais accès à l\'application de suivi des projets de l\'ASSDCA.',
+    '', 'Pour y accéder :',
+    `1. Ouvrez ${appUrl()}`,
+    `2. Cliquez sur « Se connecter avec Microsoft 365 » et utilisez votre compte de l'association (${email}).`,
+    '3. Sur téléphone, ajoutez l\'application à votre écran d\'accueil : dans Chrome, menu ⋮ puis « Ajouter à l\'écran d\'accueil » ; sur iPhone, dans Safari, bouton Partager puis « Sur l\'écran d\'accueil ».',
+    '', 'Vous y retrouverez vos tâches, les réunions et les documents des projets.', '',
+    'Bien cordialement,', S.user.nom + (me && me.fonction ? '\n' + me.fonction : ''), 'ASSDCA — Secourir, Aider, Protéger'
+  ].join('\n');
+  location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent('Accès au suivi des projets de l\'ASSDCA')}&body=${encodeURIComponent(body)}`;
+}
+function offerInvite(email, nom, all) {
+  openForm({ title: 'Accès accordé', fields: [], submit: 'Envoyer l\'invitation', onSubmit: () => sendInvite(email, nom, all),
+    after: f => { const p = document.createElement('p'); p.className = 'muted'; p.style.margin = '0'; p.textContent = `Envoyez maintenant à ${nom} un e-mail depuis votre messagerie, avec l'adresse de l'application et la marche à suivre.`; f.querySelector('.form').replaceWith(p); } });
+}
+const inviteBtn = (email, nom, all, label) => email ? `<button class="btn sm" data-a="invite" data-email="${esc(email)}" data-nom="${esc(nom)}"${all ? ' data-all="1"' : ''} title="Envoyer l'invitation par e-mail">${ic('mail', 14)}${label === false ? '' : 'Inviter'}</button>` : '';
 const shareMsg = (r, nom) => r === 'ok' ? '' : r === 'noemail' ? ` ${nom} n'a pas d'e-mail dans l'annuaire : son accès au dossier n'a pas été ouvert.` : ` Le dossier du projet n'a pas pu être partagé avec ${nom} : seul un propriétaire du dossier peut le faire.`;
 
 function membreForm(key) {
@@ -722,12 +748,14 @@ function membreForm(key) {
       { n: 'personId', l: 'Personne', t: 'select', o: dispo.map(p => [p.id, p.nom]), full: true },
       { n: 'role', l: 'Rôle dans le projet', ph: 'Contributeur, référent…' },
       { n: 'droit', l: 'Droit sur le projet', t: 'select', o: [['write', 'Modification'], ['read', 'Lecture']] },
-      { n: 'notify', l: 'Prévenir la personne par e-mail', t: 'checkbox', full: true, def: true }
+      { n: 'notify', l: 'Envoyer aussi l\'e-mail automatique de SharePoint', t: 'checkbox', full: true, def: false }
     ],
     onSubmit: v => act(async () => {
       await mutateProject(key, x => { x.equipe = x.equipe || []; x.equipe.push({ personId: v.personId, role: v.role, droit: v.droit }); }, `a ajouté ${pname(v.personId)} à l'équipe`);
       const r = await shareProject(key, v.personId, v.droit, v.notify);
       toast('Membre ajouté.' + shareMsg(r, pname(v.personId)), r !== 'ok');
+      const pe = person(v.personId);
+      if (r === 'ok' && pe && pe.email) setTimeout(() => offerInvite(pe.email, pe.nom, false), 50);
     })
   });
 }
@@ -904,7 +932,7 @@ function vPersonnes() {
     const o = open(p.id), l = o.filter(x => isLate(x.t)).length;
     return `<tr class="click" data-a="selPerson" data-id="${p.id}"${sel && sel.id === p.id ? ' style="background:#EEF0F8"' : ''}><td><span style="display:flex;align-items:center;gap:10px">${av(p.id, 30)}<b>${esc(p.nom)}</b></span></td><td>${esc(p.statut || '')}</td><td>${esc(p.fonction || '')}</td><td>${aff(p.id).length}</td><td>${o.length}${l ? ` · <span class="late">${l} en retard</span>` : ''}</td></tr>`;
   }).join('');
-  const detail = sel ? `<section class="card"><div style="display:flex;gap:12px;align-items:center">${av(sel.id, 46)}<div style="flex:1"><h2 style="font-size:17px">${esc(sel.nom)}</h2><span class="muted">${esc([sel.fonction, sel.statut].filter(Boolean).join(' · '))}</span></div><button class="btn sm" data-a="editPerson" data-id="${sel.id}">${ic('edit', 14)}Modifier</button></div>
+  const detail = sel ? `<section class="card"><div style="display:flex;gap:12px;align-items:center">${av(sel.id, 46)}<div style="flex:1"><h2 style="font-size:17px">${esc(sel.nom)}</h2><span class="muted">${esc([sel.fonction, sel.statut].filter(Boolean).join(' · '))}</span></div><div class="chips">${sel.id !== S.meId ? inviteBtn(sel.email, sel.nom, false) : ''}<button class="btn sm" data-a="editPerson" data-id="${sel.id}">${ic('edit', 14)}Modifier</button></div></div>
     <div style="font-size:13px;display:flex;flex-direction:column;gap:4px">${sel.email ? `<a href="mailto:${esc(sel.email)}">${esc(sel.email)}</a>` : ''}${sel.tel ? `<a href="tel:${esc(sel.tel)}">${esc(sel.tel)}</a>` : ''}</div>
     <b style="color:#1C1C68">Affecté à</b>${aff(sel.id).map(p => `<a href="#/projet/${p.key}" style="display:flex;justify-content:space-between;font-size:13.5px;text-decoration:none"><span>${esc(p.data.nom)}</span><span class="muted">${p.data.piloteId === sel.id ? 'pilote' : esc(((p.data.equipe || []).find(m => m.personId === sel.id) || {}).role || 'membre')}</span></a>`).join('') || '<span class="muted">Aucun projet.</span>'}
     <b style="color:#1C1C68">Tâches ouvertes</b><div>${open(sel.id).slice(0, 8).map(x => taskRow(x.t, x.p, true)).join('') || '<span class="muted">Aucune.</span>'}</div></section>` : '';
@@ -1089,7 +1117,7 @@ function tEquipe(p) {
   const d = p.data, ro = !canEdit(p);
   const rows = [d.piloteId ? { personId: d.piloteId, role: 'Pilote', pilote: true } : null, ...(d.equipe || []).filter(m => m.personId !== d.piloteId)].filter(Boolean);
   return `<section class="card flush"><div class="hd" style="padding:16px 20px"><h2>Équipe projet · ${rows.length}</h2>${ro ? '' : `<button class="btn p sm" data-a="newMembre">${ic('plus', 14)}Ajouter un membre</button>`}</div>
-  <div class="scroll"><table class="t"><thead><tr><th>Nom</th><th>Rôle</th><th>Tâches ouvertes</th><th></th></tr></thead><tbody>${rows.map(m => `<tr><td><span style="display:flex;align-items:center;gap:10px">${av(m.personId, 30)}<b>${esc(pname(m.personId) || 'Personne retirée')}</b></span></td><td>${esc(m.role || 'membre')}</td><td>${tasksOf(d).filter(t => t.respId === m.personId && t.statut !== 'termine').length}</td><td style="text-align:right">${m.pilote || ro ? '' : `<button class="btn sm d" data-a="removeMembre" data-id="${m.personId}">Retirer</button>`}</td></tr>`).join('')}</tbody></table></div></section>
+  <div class="scroll"><table class="t"><thead><tr><th>Nom</th><th>Rôle</th><th>Tâches ouvertes</th><th></th></tr></thead><tbody>${rows.map(m => `<tr><td><span style="display:flex;align-items:center;gap:10px">${av(m.personId, 30)}<b>${esc(pname(m.personId) || 'Personne retirée')}</b></span></td><td>${esc(m.role || 'membre')}</td><td>${tasksOf(d).filter(t => t.respId === m.personId && t.statut !== 'termine').length}</td><td style="text-align:right;white-space:nowrap">${person(m.personId) && person(m.personId).id !== S.meId ? inviteBtn(person(m.personId).email, person(m.personId).nom, false) + ' ' : ''}${m.pilote || ro ? '' : `<button class="btn sm d" data-a="removeMembre" data-id="${m.personId}">Retirer</button>`}</td></tr>`).join('')}</tbody></table></div></section>
   <p class="muted" style="margin:0;font-size:13px">Le pilote se change dans « Modifier » en haut du projet. Les personnes se créent dans l'<a href="#/personnes">annuaire</a>.</p>`;
 }
 
@@ -1147,7 +1175,7 @@ function vParametres() {
     const editable = !a.inherited && a.type !== 'link' && !a.roles.includes('owner') && !mine;
     const who = a.type === 'group' ? `${esc(a.nom)}<br><small class="muted">Groupe</small>` : a.type === 'link' ? `${esc(a.nom)}<br><small class="muted">Toute personne disposant du lien</small>` : `${esc(a.nom)}${mine ? ' (vous)' : ''}${a.email ? `<br><small class="muted">${esc(a.email)}</small>` : ''}`;
     const droit = editable ? `<select data-chg="setRole" data-id="${esc(a.id)}" style="min-height:36px;border:1px solid #D0D5DD;border-radius:8px;padding:0 8px">${opts([['write', 'Modification'], ['read', 'Lecture']], a.roles.includes('write') ? 'write' : 'read')}</select>` : ROLE_L(a.roles);
-    return `<tr><td>${who}</td><td>${droit}</td><td>${a.inherited ? '<span class="muted">Hérité du dossier parent</span>' : 'Direct'}</td><td style="text-align:right">${editable ? `<button class="btn sm d" data-a="revokeAccess" data-id="${esc(a.id)}" data-n="${esc(a.nom)}">Retirer</button>` : ''}</td></tr>`;
+    return `<tr><td>${who}</td><td>${droit}</td><td>${a.inherited ? '<span class="muted">Hérité du dossier parent</span>' : 'Direct'}</td><td style="text-align:right;white-space:nowrap">${a.type === 'user' && !mine ? inviteBtn(a.email, a.nom, true) + ' ' : ''}${editable ? `<button class="btn sm d" data-a="revokeAccess" data-id="${esc(a.id)}" data-n="${esc(a.nom)}">Retirer</button>` : ''}</td></tr>`;
   }).join('');
   return shell(`<div class="pagehd"><div><h1>Paramètres</h1><p>Accès à l'application et réglages communs</p></div></div>
   <section class="card flush">
@@ -1156,7 +1184,7 @@ function vParametres() {
     ${S.accessErr ? `<div style="padding:0 20px 20px">${empty(esc(S.accessErr))}</div>` : !S.access ? `<div style="padding:0 20px 20px">${empty('Chargement des accès…')}</div>` : `${(S.access || []).some(a => a.inherited) ? `<div class="lock" style="margin:0 20px 12px">${ic('alert', 18)}<span>Des accès sont <b>hérités du site SharePoint</b> : ces personnes voient tous les projets. Pour que chacun ne voie que ses projets, arrête l'héritage une fois dans SharePoint (dossier « Projets ASSDCA » › Gérer l'accès › Avancé › Arrêter l'héritage des autorisations), puis retire les groupes du site.</span></div>` : ''}<h3 style="font-size:14px;padding:4px 20px 8px">Administrateurs · accès à tous les projets</h3><div class="scroll"><table class="t"><thead><tr><th>Personne</th><th>Droit</th><th>Origine</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`}
   </section>
   ${S.paccess ? `<section class="card flush"><div class="hd" style="padding:18px 20px 4px"><h2>Accès par projet</h2></div><p class="muted" style="margin:0;padding:0 20px 12px;font-size:13px">Chaque personne ne voit que les projets auxquels elle a accès. Ajouter quelqu'un à l'équipe d'un projet lui ouvre l'accès ; l'en retirer le lui ferme.</p>
-    <div class="scroll"><table class="t"><thead><tr><th>Projet</th><th>Personnes ayant accès</th></tr></thead><tbody>${S.paccess.map(({ p, list }) => `<tr><td><a href="#/projet/${p.key}/equipe"><b>${esc(p.data.nom)}</b></a></td><td><div class="chips">${list.map(a => `<span class="chip" style="background:#EEF0F8;color:#1C1C68">${esc(a.nom)} · ${ROLE_L(a.roles)}<button data-a="revokeP" data-k="${p.key}" data-id="${esc(a.id)}" data-n="${esc(a.nom)}" aria-label="Retirer l'accès de ${esc(a.nom)}" style="border:0;background:none;color:#B42318;font-weight:800;cursor:pointer;padding:0 0 0 4px">×</button></span>`).join('') || '<span class="muted">Administrateurs seulement</span>'}</div></td></tr>`).join('')}</tbody></table></div></section>` : ''}
+    <div class="scroll"><table class="t"><thead><tr><th>Projet</th><th>Personnes ayant accès</th></tr></thead><tbody>${S.paccess.map(({ p, list }) => `<tr><td><a href="#/projet/${p.key}/equipe"><b>${esc(p.data.nom)}</b></a></td><td><div class="chips">${list.map(a => `<span class="chip" style="background:#EEF0F8;color:#1C1C68">${esc(a.nom)} · ${ROLE_L(a.roles)}${a.email ? `<button data-a="invite" data-email="${esc(a.email)}" data-nom="${esc(a.nom)}" aria-label="Envoyer l'invitation à ${esc(a.nom)}" title="Envoyer l'invitation" style="border:0;background:none;color:#1C1C68;cursor:pointer;padding:0 0 0 6px;display:inline-flex">${ic('mail', 14)}</button>` : ''}<button data-a="revokeP" data-k="${p.key}" data-id="${esc(a.id)}" data-n="${esc(a.nom)}" aria-label="Retirer l'accès de ${esc(a.nom)}" style="border:0;background:none;color:#B42318;font-weight:800;cursor:pointer;padding:0 0 0 4px">×</button></span>`).join('') || '<span class="muted">Administrateurs seulement</span>'}</div></td></tr>`).join('')}</tbody></table></div></section>` : ''}
   <section class="card"><h2>Votre compte</h2>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between"><span style="display:flex;align-items:center;gap:12px">${av(S.user.nom, 40)}<span><b>${esc(S.user.nom)}</b><br><span class="muted" style="font-size:13px">${esc(S.user.email)}</span></span></span>${DEMO ? '<button class="btn" data-a="resetDemo">Effacer les données de démonstration</button>' : `<button class="btn d" data-a="logout">${ic('logout', 16)}Se déconnecter</button>`}</div>
   </section>
@@ -1176,7 +1204,7 @@ function accessForm() {
       { n: 'droit', l: 'Droit', t: 'select', o: [['write', 'Modification'], ['read', 'Lecture']] },
       { n: 'statut', l: 'Statut', t: 'select', o: [['', '—'], ...PERS_STATUTS.map(x => [x, x])] },
       { n: 'fonction', l: 'Fonction', full: true },
-      { n: 'notify', l: 'Prévenir la personne par e-mail, avec le lien de l\'application', t: 'checkbox', full: true, def: true }
+      { n: 'notify', l: 'Envoyer aussi l\'e-mail automatique de SharePoint', t: 'checkbox', full: true, def: false }
     ],
     submit: 'Donner l\'accès',
     after: form => {
@@ -1218,6 +1246,7 @@ function accessForm() {
         }
       } catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent donner des accès.' }; throw e; }
       S.access = null; S.paccess = null;
+      setTimeout(() => offerInvite(email, v.nom, v.portee.includes('__all')), 50);
     }, `${v.nom} a maintenant accès`)
   });
 }
@@ -1332,6 +1361,7 @@ const A = {
   goP: el => go(`#/projet/${el.dataset.k}`),
   print: () => { buildPrint(); setTimeout(() => window.print(), 300); },
   addAccess: () => accessForm(),
+  invite: el => sendInvite(el.dataset.email, el.dataset.nom, el.dataset.all === '1'),
   reloadAccess: () => { S.access = null; S.paccess = null; render(); },
   revokeP: el => { if (confirm(`Retirer l'accès de ${el.dataset.n} à ce projet ?`)) act(async () => {
     try { await store.revoke(el.dataset.id, el.dataset.k); } catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent retirer des accès.' }; throw e; }
