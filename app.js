@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 17;
+const APP_VERSION = 18;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -124,6 +124,7 @@ const DemoStore = {
   async grantAnnuaire() { /* rien en démonstration */ },
   async setRole(id, role, item) { const db = this.db(); const a = ((db.acc || {})[item || 'root'] || []).find(x => x.id === id); if (a) a.roles = [role]; this.put(db); },
   async revoke(id, item) { const db = this.db(); const k = item || 'root'; db.acc[k] = ((db.acc || {})[k] || []).filter(x => x.id !== id); this.put(db); },
+  async getPhoto() { return null; },
   async searchUsers(q) { return persons().filter(p => p.nom.toLowerCase().includes(q.toLowerCase())).map(p => ({ nom: p.nom, email: p.email || '', fonction: p.fonction || '' })); }
 };
 
@@ -133,11 +134,18 @@ const GraphStore = {
   label: 'SharePoint',
   sub: 'enregistré',
   app: null, account: null, driveId: null, rootId: null, projetsId: null,
-  async token(scopes) {
+  async token(scopes, quiet) {
     const req = { scopes: scopes || SCOPES, account: this.account };
     try { return (await this.app.acquireTokenSilent(req)).accessToken; }
-    catch (e) { await this.app.acquireTokenRedirect(req); throw e; }
+    catch (e) { if (quiet) throw { code: 'consent' }; await this.app.acquireTokenRedirect(req); throw e; }
   },
+  async getPhoto(email) {
+    const tok = await this.token(['User.ReadBasic.All'], true);
+    const r = await fetch(`${G}/users/${encodeURIComponent(email)}/photos/96x96/$value`, { headers: { Authorization: 'Bearer ' + tok } });
+    if (!r.ok) return null;
+    return URL.createObjectURL(await r.blob());
+  },
+  enablePhotos() { return this.app.acquireTokenRedirect({ scopes: ['User.ReadBasic.All'], account: this.account }); },
   async gf(path, opt = {}) {
     const tok = await this.token(opt.scopes);
     const headers = Object.assign({ Authorization: 'Bearer ' + tok }, opt.headers || {});
@@ -444,10 +452,27 @@ window.addEventListener('hashchange', () => {
 });
 const go = h => { location.hash = h; };
 
+/* ---------- Photos Microsoft 365 ---------- */
+const PHOTOS = new Map();
+const photoAsked = new Set();
+let photosOff = false;
+function hydratePhotos() {
+  if (DEMO || photosOff) return;
+  document.querySelectorAll('[data-ph]').forEach(el => {
+    const em = el.dataset.ph;
+    if (PHOTOS.has(em) || photoAsked.has(em)) return;
+    photoAsked.add(em);
+    store.getPhoto(em).then(url => {
+      PHOTOS.set(em, url || '');
+      if (url) document.querySelectorAll(`[data-ph="${CSS.escape(em)}"]`).forEach(x => { x.style.backgroundImage = `url(${url})`; x.textContent = ''; });
+    }).catch(e => { if (e && e.code === 'consent') photosOff = true; PHOTOS.set(em, ''); });
+  });
+}
+
 /* ---------- Composants ---------- */
 const poleChip = p => { const c = POLES[p] || POLES.Direction; return p ? `<span class="chip" style="background:${c[1]};color:${c[0]}"><span class="dot" style="width:7px;height:7px;border-radius:50%;background:${c[0]}"></span>${esc(p)}</span>` : ''; };
 const meteoChip = m => { const x = METEO[m || 'ok']; return `<span class="chip" style="background:${x[2]};color:${x[1]}">${ic(x[3], 14)}${x[0]}</span>`; };
-const av = (id, s = 28, bg = '#1C1C68', fg = '#fff') => { const n = typeof id === 'string' && person(id) ? person(id).nom : id; return `<span class="av" style="width:${s}px;height:${s}px;background:${bg};color:${fg};font-size:${Math.round(s * .38)}px" title="${esc(n)}">${esc(initials(n))}</span>`; };
+const av = (id, s = 28, bg = '#1C1C68', fg = '#fff') => { const pe = typeof id === 'string' ? (person(id) || (id === S.user.nom ? person(S.meId) : null) || persons().find(x => x.nom === id)) : null; const n = pe ? pe.nom : id; const em = pe && pe.email ? pe.email.toLowerCase() : ''; const ph = em && PHOTOS.get(em); return `<span class="av" style="width:${s}px;height:${s}px;background:${bg};color:${fg};font-size:${Math.round(s * .38)}px;background-size:cover;background-position:center${ph ? `;background-image:url(${ph})` : ''}" title="${esc(n)}"${em ? ` data-ph="${esc(em)}"` : ''}>${ph ? '' : esc(initials(n))}</span>`; };
 const bar = (pct, col = '#1C1C68') => `<div class="bar"><i style="width:${pct}%;background:${col}"></i></div>`;
 const kpi = (icn, val, lab, col = '#1C1C68', bg = '#E8E8F3', pct = null) => `<div class="kpi"><span class="ic" style="background:${bg};color:${col}">${ic(icn, 20)}</span><div><b style="color:${col}">${val}</b><span>${lab}</span></div>${pct !== null ? bar(pct, col) : ''}</div>`;
 const dateBox = (s, red) => { const d = parseD(s); return d ? `<span class="date${red ? ' red' : ''}">${pad(d.getDate())}<small>${MOIS[d.getMonth()].toUpperCase()}</small></span>` : '<span class="date">—</span>'; };
@@ -1282,6 +1307,7 @@ function vParametres() {
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between"><span style="display:flex;align-items:center;gap:12px">${av(S.user.nom, 40)}<span><b>${esc(S.user.nom)}</b><br><span class="muted" style="font-size:13px">${esc(S.user.email)}</span></span></span>${DEMO ? '<button class="btn" data-a="resetDemo">Effacer les données de démonstration</button>' : `<button class="btn d" data-a="logout">${ic('logout', 16)}Se déconnecter</button>`}</div>
   </section>
   <section class="card"><h2>Application</h2>
+    ${DEMO ? '' : `<p class="muted" style="margin:0;font-size:13px">Photos de profil Microsoft 365 : ${photosOff ? `non autorisées · <button class="btn sm" data-a="enablePhotos">Autoriser l'affichage des photos</button>` : 'affichées quand la personne en a une'}</p>`}
     <p class="muted" style="margin:0;font-size:13px">Version ${APP_VERSION} · <button class="btn sm" data-a="forceUpdate">${ic('refresh', 13)}Rechercher une mise à jour</button></p>
     <p class="muted" style="margin:0;font-size:13px">Adresse de l'application à communiquer : <a href="${esc(appUrl())}">${esc(appUrl())}</a></p>
   </section>`, '<b>Paramètres</b>');
@@ -1413,6 +1439,7 @@ function render() {
   app.innerHTML = (views[S.route.name] || vHome)();
   Object.entries(saved).forEach(([id, v]) => { const el = document.getElementById(id); if (el) { el.value = v; el.dataset.dirty = '1'; } });
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) { /* champ sans sélection */ } } }
+  hydratePhotos();
 }
 
 /* ---------- Actions ---------- */
@@ -1454,6 +1481,7 @@ const A = {
   goP: el => go(`#/projet/${el.dataset.k}`),
   print: () => { buildPrint(); setTimeout(() => window.print(), 300); },
   addAccess: () => accessForm(),
+  enablePhotos: () => store.enablePhotos(),
   createFiche: el => act(async () => {
     const email = el.dataset.email.toLowerCase();
     await mutateAnn(a => { if (!a.personnes.some(x => (x.email || '').toLowerCase() === email)) a.personnes.push({ id: uid(), nom: el.dataset.nom, email, statut: '', fonction: '' }); });
