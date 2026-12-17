@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 12;
+const APP_VERSION = 13;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -432,6 +432,7 @@ function parseRoute() {
   const h = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   const r = { name: h[0] || 'home' };
   if (r.name === 'projet') { r.key = h[1]; r.tab = h[2] || 'bord'; r.sub = h[3]; }
+  if (r.name === 'personne') r.id = h[1];
   return r;
 }
 window.addEventListener('hashchange', () => {
@@ -685,11 +686,15 @@ function personForm(pe) {
       { n: 'email', l: 'E-mail Microsoft 365', t: 'email', full: true, ph: 'prenom.nom@…' },
       { n: 'statut', l: 'Statut', t: 'select', o: [['', '—'], ...PERS_STATUTS.map(x => [x, x])] },
       { n: 'fonction', l: 'Fonction' },
-      { n: 'tel', l: 'Téléphone', t: 'tel' }
+      { n: 'pole', l: 'Pôle de rattachement', t: 'select', o: [['', '—'], ...Object.keys(POLES).map(x => [x, x])] },
+      { n: 'tel', l: 'Téléphone', t: 'tel' },
+      { n: 'arrivee', l: 'Arrivée dans l\'association', t: 'date' },
+      { n: 'competences', l: 'Compétences, disponibilités', t: 'textarea', full: true, rows: 2, ph: 'Permis B, PSE2, disponible le week-end…' },
+      { n: 'notes', l: 'Notes', t: 'textarea', full: true, rows: 2 }
     ],
     values: pe || {},
     onSubmit: v => { v.email = (v.email || '').toLowerCase(); act(() => mutateAnn(a => { if (pe) Object.assign(a.personnes.find(x => x.id === pe.id), v); else a.personnes.push(Object.assign({ id: uid() }, v)); }), 'Fiche enregistrée'); },
-    onDelete: pe && pe.id !== S.meId ? () => act(() => mutateAnn(a => { a.personnes = a.personnes.filter(x => x.id !== pe.id); }), 'Personne retirée de l\'annuaire') : null
+    onDelete: pe && pe.id !== S.meId ? () => act(async () => { await mutateAnn(a => { a.personnes = a.personnes.filter(x => x.id !== pe.id); }); go('#/personnes'); }, 'Personne retirée de l\'annuaire') : null
   });
 }
 
@@ -734,7 +739,7 @@ function offerInvite(email, nom, all) {
   openForm({ title: 'Accès accordé', fields: [], submit: 'Envoyer l\'invitation', onSubmit: () => sendInvite(email, nom, all),
     after: f => { const p = document.createElement('p'); p.className = 'muted'; p.style.margin = '0'; p.textContent = `Envoyez maintenant à ${nom} un e-mail depuis votre messagerie, avec l'adresse de l'application et la marche à suivre.`; f.querySelector('.form').replaceWith(p); } });
 }
-const inviteBtn = (email, nom, all, label) => email ? `<button class="btn sm" data-a="invite" data-email="${esc(email)}" data-nom="${esc(nom)}"${all ? ' data-all="1"' : ''} title="Envoyer l'invitation par e-mail">${ic('mail', 14)}${label === false ? '' : 'Inviter'}</button>` : '';
+const inviteBtn = (email, nom, all, label) => email ? `<button class="btn sm" data-a="invite" data-email="${esc(email)}" data-nom="${esc(nom)}"${all ? ' data-all="1"' : ''} title="Envoyer l'invitation par e-mail">${ic('mail', 14)}${label === false ? '' : (label || 'Inviter')}</button>` : '';
 const shareMsg = (r, nom) => r === 'ok' ? '' : r === 'noemail' ? ` ${nom} n'a pas d'e-mail dans l'annuaire : son accès au dossier n'a pas été ouvert.` : ` Le dossier du projet n'a pas pu être partagé avec ${nom} : seul un propriétaire du dossier peut le faire.`;
 
 function membreForm(key) {
@@ -789,7 +794,7 @@ function shell(content, crumb) {
   const r = S.route;
   const nav = [['home', 'Tableau de bord', 'grid', '#/'], ['mes-taches', 'Mes tâches', 'check', '#/mes-taches'], ['taches', 'Toutes les tâches', 'layers', '#/taches'], ['reunions', 'Réunions', 'cal', '#/reunions'], ['personnes', 'Personnes', 'users', '#/personnes'], ['synthese', 'Synthèse CA', 'file', '#/synthese'], ['parametres', 'Paramètres', 'settings', '#/parametres']];
   const mine = allTasks(t => t.respId === S.meId && t.statut !== 'termine').length;
-  const navH = nav.map(([n, l, i, h]) => `<a href="${h}" class="${r.name === n ? 'on' : ''}">${ic(i)}${l}${n === 'mes-taches' && mine ? `<span class="badge">${mine}</span>` : ''}</a>`).join('');
+  const navH = nav.map(([n, l, i, h]) => `<a href="${h}" class="${r.name === n || (n === 'personnes' && r.name === 'personne') ? 'on' : ''}">${ic(i)}${l}${n === 'mes-taches' && mine ? `<span class="badge">${mine}</span>` : ''}</a>`).join('');
   const plist = activeProjects().map(p => `<a href="#/projet/${p.key}" class="${r.key === p.key ? 'on' : ''}"><span class="dot" style="background:${(POLES[p.data.pole] || POLES.Direction)[2]}"></span>${esc(p.data.nom)}</a>`).join('') || '<span style="padding:0 14px;font-size:13px;color:#A9ABD6">Aucun projet</span>';
   const bn = [['home', 'Accueil', 'grid', '#/'], ['projets', 'Projets', 'layers', '#/projets'], ['mes-taches', 'Mes tâches', 'check', '#/mes-taches'], ['reunions', 'Réunions', 'cal', '#/reunions']];
   return `<div class="shell">
@@ -930,14 +935,98 @@ function vPersonnes() {
   const open = pid => allTasks(t => t.respId === pid && t.statut !== 'termine');
   const rows = persons().slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr')).map(p => {
     const o = open(p.id), l = o.filter(x => isLate(x.t)).length;
-    return `<tr class="click" data-a="selPerson" data-id="${p.id}"${sel && sel.id === p.id ? ' style="background:#EEF0F8"' : ''}><td><span style="display:flex;align-items:center;gap:10px">${av(p.id, 30)}<b>${esc(p.nom)}</b></span></td><td>${esc(p.statut || '')}</td><td>${esc(p.fonction || '')}</td><td>${aff(p.id).length}</td><td>${o.length}${l ? ` · <span class="late">${l} en retard</span>` : ''}</td></tr>`;
+    return `<tr class="click" data-a="openPerson" data-id="${p.id}"><td><span style="display:flex;align-items:center;gap:10px">${av(p.id, 30)}<b>${esc(p.nom)}</b></span></td><td>${esc(p.statut || '')}</td><td>${esc(p.fonction || '')}</td><td>${aff(p.id).length}</td><td>${o.length}${l ? ` · <span class="late">${l} en retard</span>` : ''}</td></tr>`;
   }).join('');
   const detail = sel ? `<section class="card"><div style="display:flex;gap:12px;align-items:center">${av(sel.id, 46)}<div style="flex:1"><h2 style="font-size:17px">${esc(sel.nom)}</h2><span class="muted">${esc([sel.fonction, sel.statut].filter(Boolean).join(' · '))}</span></div><div class="chips">${sel.id !== S.meId ? inviteBtn(sel.email, sel.nom, false) : ''}<button class="btn sm" data-a="editPerson" data-id="${sel.id}">${ic('edit', 14)}Modifier</button></div></div>
     <div style="font-size:13px;display:flex;flex-direction:column;gap:4px">${sel.email ? `<a href="mailto:${esc(sel.email)}">${esc(sel.email)}</a>` : ''}${sel.tel ? `<a href="tel:${esc(sel.tel)}">${esc(sel.tel)}</a>` : ''}</div>
     <b style="color:#1C1C68">Affecté à</b>${aff(sel.id).map(p => `<a href="#/projet/${p.key}" style="display:flex;justify-content:space-between;font-size:13.5px;text-decoration:none"><span>${esc(p.data.nom)}</span><span class="muted">${p.data.piloteId === sel.id ? 'pilote' : esc(((p.data.equipe || []).find(m => m.personId === sel.id) || {}).role || 'membre')}</span></a>`).join('') || '<span class="muted">Aucun projet.</span>'}
     <b style="color:#1C1C68">Tâches ouvertes</b><div>${open(sel.id).slice(0, 8).map(x => taskRow(x.t, x.p, true)).join('') || '<span class="muted">Aucune.</span>'}</div></section>` : '';
   return shell(`<div class="pagehd"><div><h1>Personnes</h1><p>Annuaire commun à tous les projets</p></div><div class="chips"><a href="#/parametres" class="btn">${ic('settings', 16)}Gérer les accès</a><button class="btn p" data-a="newPerson">${ic('plus', 16)}Ajouter à l'annuaire</button></div></div>
-  <div class="cols"><div class="l"><section class="card flush"><div class="scroll"><table class="t"><thead><tr><th>Nom</th><th>Statut</th><th>Fonction</th><th>Projets</th><th>Tâches ouvertes</th></tr></thead><tbody>${rows}</tbody></table></div></section></div><div class="r">${detail}</div></div>`, '<b>Personnes</b>');
+  <section class="card flush"><div class="scroll"><table class="t"><thead><tr><th>Nom</th><th>Statut</th><th>Fonction</th><th>Projets</th><th>Tâches ouvertes</th></tr></thead><tbody>${rows}</tbody></table></div></section>`, '<b>Personnes</b>');
+}
+
+function linkProjectForm(pid) {
+  const pe = person(pid);
+  const dispo = activeProjects().filter(p => p.data.piloteId !== pid && !(p.data.equipe || []).some(m => m.personId === pid));
+  if (!dispo.length) { toast(`${pe.nom} est déjà rattaché(e) à tous les projets en cours.`, true); return; }
+  openForm({
+    title: `Rattacher ${pe.nom} à un projet`,
+    fields: [
+      { n: 'key', l: 'Projet', t: 'select', o: dispo.map(p => [p.key, p.data.nom]), full: true },
+      { n: 'role', l: 'Rôle dans le projet', ph: 'Contributeur, référent…' },
+      { n: 'droit', l: 'Droit sur le projet', t: 'select', o: [['write', 'Modification'], ['read', 'Lecture']] },
+      { n: 'notify', l: 'Envoyer aussi l\'e-mail automatique de SharePoint', t: 'checkbox', full: true, def: false }
+    ],
+    submit: 'Rattacher',
+    onSubmit: v => act(async () => {
+      if (!canEdit(S.projects.get(v.key))) throw { msg: `${S.projects.get(v.key).data.verrou.nom} modifie ce projet. Réessayez dans quelques minutes.` };
+      await mutateProject(v.key, x => { x.equipe = x.equipe || []; x.equipe.push({ personId: pid, role: v.role, droit: v.droit }); }, `a ajouté ${pe.nom} à l'équipe`);
+      await releaseLock(v.key);
+      const r = await shareProject(v.key, pid, v.droit, v.notify);
+      toast('Projet rattaché.' + shareMsg(r, pe.nom), r !== 'ok');
+      if (r === 'ok' && pe.email && pid !== S.meId) setTimeout(() => offerInvite(pe.email, pe.nom, false), 50);
+    })
+  });
+}
+
+function vPersonne() {
+  const pe = person(S.route.id);
+  if (!pe) return shell(empty('Personne introuvable. <a href="#/personnes">Retour à l\'annuaire</a>'), '<a href="#/personnes">Personnes</a>');
+  const me = pe.id === S.meId;
+  const projs = activeProjects().map(p => {
+    const d = p.data;
+    if (d.piloteId === pe.id) return { p, role: 'Pilote', droit: 'write', pilote: true };
+    const m = (d.equipe || []).find(x => x.personId === pe.id);
+    return m ? { p, role: m.role || 'Membre', droit: m.droit || 'write' } : null;
+  }).filter(Boolean);
+  const tasks = allTasks(t => t.respId === pe.id);
+  const open = tasks.filter(x => x.t.statut !== 'termine').sort((a, b) => (a.t.echeance || '9').localeCompare(b.t.echeance || '9'));
+  const late = open.filter(x => isLate(x.t)).length;
+  const done = tasks.filter(x => x.t.statut === 'termine').length;
+  const reus = [];
+  activeProjects().forEach(p => (p.data.reunions || []).forEach(r => { if (r.date >= today() && (r.participants || []).includes(pe.id)) reus.push({ r, p }); }));
+  reus.sort((a, b) => a.r.date.localeCompare(b.r.date));
+  const col = POLES[pe.pole] ? POLES[pe.pole][0] : '#1C1C68';
+  const info = (l, v) => v ? `<div style="display:flex;flex-direction:column;gap:2px"><span class="muted" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.5px">${l}</span><span style="white-space:pre-line">${v}</span></div>` : '';
+  return shell(`
+  <section class="phead"><div class="in">
+    <div style="display:flex;gap:18px;align-items:center;flex:1 1 420px;min-width:0">
+      ${av(pe.id, 76, col)}
+      <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+        <div class="chips">${pe.pole ? poleChip(pe.pole) : ''}${pe.statut ? `<span class="chip" style="background:#F2F4F7;color:#344054">${esc(pe.statut)}</span>` : ''}</div>
+        <h1 style="text-transform:none">${esc(pe.nom)}${me ? ' <span class="muted" style="font-size:16px;font-weight:600">(vous)</span>' : ''}</h1>
+        ${pe.fonction ? `<p>${esc(pe.fonction)}</p>` : ''}
+      </div>
+    </div>
+    <div class="chips" style="align-self:flex-start">${!me ? inviteBtn(pe.email, pe.nom, false, 'Envoyer l\'invitation').replace('btn sm', 'btn') : ''}<button class="btn" data-a="editPerson" data-id="${pe.id}">${ic('edit', 15)}Modifier la fiche</button></div>
+  </div></section>
+  <div class="grid4">
+    ${kpi('layers', projs.length, projs.length > 1 ? 'projets' : 'projet')}
+    ${kpi('check', open.length, 'tâches en cours')}
+    ${kpi('alert', late, late > 1 ? 'tâches en retard' : 'tâche en retard', late ? '#B42318' : '#067647', late ? '#FDECEA' : '#E3F4EA')}
+    ${kpi('sun', done, 'tâches terminées', '#067647', '#E3F4EA')}
+  </div>
+  <div class="cols">
+    <div class="l">
+      <section class="card flush"><div class="hd" style="padding:18px 20px 6px"><h2>Projets rattachés</h2><button class="btn p sm" data-a="linkProject" data-id="${pe.id}">${ic('plus', 15)}Rattacher à un projet</button></div>
+        ${projs.length ? `<div class="scroll"><table class="t"><thead><tr><th>Projet</th><th>Rôle</th><th>Droit</th><th>Tâches</th><th></th></tr></thead><tbody>${projs.map(({ p, role, droit, pilote }) => {
+          const ts = tasksOf(p.data).filter(t => t.respId === pe.id && t.statut !== 'termine');
+          return `<tr><td><a href="#/projet/${p.key}" style="text-decoration:none;display:flex;flex-direction:column;gap:4px"><b>${esc(p.data.nom)}</b><span>${poleChip(p.data.pole)}</span></a></td><td>${esc(role)}</td><td>${droit === 'read' ? 'Lecture' : 'Modification'}</td><td>${ts.length}${ts.some(isLate) ? ' · <span class="late">en retard</span>' : ''}</td><td style="text-align:right">${pilote ? '<span class="muted" style="font-size:12.5px">changer dans le projet</span>' : `<button class="btn sm d" data-a="unlinkProject" data-k="${p.key}" data-id="${pe.id}">Retirer</button>`}</td></tr>`;
+        }).join('')}</tbody></table></div>` : `<div style="padding:0 20px 20px">${empty('Rattaché(e) à aucun projet pour l\'instant.')}</div>`}
+      </section>
+      <section class="card"><div class="hd"><h2>Tâches en cours · ${open.length}</h2></div><div>${open.map(x => taskRow(x.t, x.p, true)).join('') || empty('Aucune tâche en cours.')}</div></section>
+    </div>
+    <div class="r">
+      <section class="card"><h2>Coordonnées</h2>
+        ${info('E-mail', pe.email ? `<a href="mailto:${esc(pe.email)}">${esc(pe.email)}</a>` : '')}
+        ${info('Téléphone', pe.tel ? `<a href="tel:${esc(pe.tel)}">${esc(pe.tel)}</a>` : '')}
+        ${info('Arrivée dans l\'association', pe.arrivee ? esc(fmtD(pe.arrivee)) : '')}
+        ${!pe.email && !pe.tel && !pe.arrivee ? '<span class="muted">Non renseignées.</span>' : ''}
+      </section>
+      ${pe.competences || pe.notes ? `<section class="card"><h2>À savoir</h2>${info('Compétences, disponibilités', esc(pe.competences || ''))}${info('Notes', esc(pe.notes || ''))}</section>` : ''}
+      <section class="card"><h2>Prochaines réunions</h2><div>${reus.slice(0, 5).map(({ r, p }) => `<a class="row rowlink" href="#/projet/${p.key}/reunions/${r.id}">${dateBox(r.date)}<span class="t"><b>${esc(r.titre || r.type)}</b><small>${esc(p.data.nom)}</small></span></a>`).join('') || '<span class="muted">Aucune réunion prévue.</span>'}</div></section>
+    </div>
+  </div>`, `<a href="#/personnes">Personnes</a> › <b>${esc(pe.nom)}</b>`);
 }
 
 function vNouveau() {
@@ -1117,7 +1206,7 @@ function tEquipe(p) {
   const d = p.data, ro = !canEdit(p);
   const rows = [d.piloteId ? { personId: d.piloteId, role: 'Pilote', pilote: true } : null, ...(d.equipe || []).filter(m => m.personId !== d.piloteId)].filter(Boolean);
   return `<section class="card flush"><div class="hd" style="padding:16px 20px"><h2>Équipe projet · ${rows.length}</h2>${ro ? '' : `<button class="btn p sm" data-a="newMembre">${ic('plus', 14)}Ajouter un membre</button>`}</div>
-  <div class="scroll"><table class="t"><thead><tr><th>Nom</th><th>Rôle</th><th>Tâches ouvertes</th><th></th></tr></thead><tbody>${rows.map(m => `<tr><td><span style="display:flex;align-items:center;gap:10px">${av(m.personId, 30)}<b>${esc(pname(m.personId) || 'Personne retirée')}</b></span></td><td>${esc(m.role || 'membre')}</td><td>${tasksOf(d).filter(t => t.respId === m.personId && t.statut !== 'termine').length}</td><td style="text-align:right;white-space:nowrap">${person(m.personId) && person(m.personId).id !== S.meId ? inviteBtn(person(m.personId).email, person(m.personId).nom, false) + ' ' : ''}${m.pilote || ro ? '' : `<button class="btn sm d" data-a="removeMembre" data-id="${m.personId}">Retirer</button>`}</td></tr>`).join('')}</tbody></table></div></section>
+  <div class="scroll"><table class="t"><thead><tr><th>Nom</th><th>Rôle</th><th>Tâches ouvertes</th><th></th></tr></thead><tbody>${rows.map(m => `<tr><td><a href="#/personne/${m.personId}" style="display:flex;align-items:center;gap:10px;text-decoration:none">${av(m.personId, 30)}<b>${esc(pname(m.personId) || 'Personne retirée')}</b></a></td><td>${esc(m.role || 'membre')}</td><td>${tasksOf(d).filter(t => t.respId === m.personId && t.statut !== 'termine').length}</td><td style="text-align:right;white-space:nowrap">${person(m.personId) && person(m.personId).id !== S.meId ? inviteBtn(person(m.personId).email, person(m.personId).nom, false) + ' ' : ''}${m.pilote || ro ? '' : `<button class="btn sm d" data-a="removeMembre" data-id="${m.personId}">Retirer</button>`}</td></tr>`).join('')}</tbody></table></div></section>
   <p class="muted" style="margin:0;font-size:13px">Le pilote se change dans « Modifier » en haut du projet. Les personnes se créent dans l'<a href="#/personnes">annuaire</a>.</p>`;
 }
 
@@ -1302,7 +1391,7 @@ function search(q) {
   const res = [];
   allProjects().forEach(p => { if (p.data.nom.toLowerCase().includes(q)) res.push(`<a href="#/projet/${p.key}"><b>${esc(p.data.nom)}</b><small>Projet · ${esc(p.data.pole || '')}</small></a>`); });
   allTasks(t => t.titre.toLowerCase().includes(q)).slice(0, 8).forEach(({ t, p }) => res.push(`<a href="#/projet/${p.key}/taches">${esc(t.titre)}<small>Tâche · ${esc(p.data.nom)}</small></a>`));
-  persons().filter(x => x.nom.toLowerCase().includes(q)).slice(0, 5).forEach(x => res.push(`<a href="#/personnes" data-a="selPerson" data-id="${x.id}">${esc(x.nom)}<small>Personne</small></a>`));
+  persons().filter(x => x.nom.toLowerCase().includes(q)).slice(0, 5).forEach(x => res.push(`<a href="#/personne/${x.id}">${esc(x.nom)}<small>Personne</small></a>`));
   box.innerHTML = res.join('') || '<span class="muted" style="padding:8px 10px;display:block">Aucun résultat</span>';
   box.hidden = false;
 }
@@ -1315,7 +1404,7 @@ function render() {
   const keep = active && active.id && ['q', 'faits', 'attention', 'cr'].includes(active.id) ? { id: active.id, v: active.value, s: active.selectionStart } : null;
   const saved = {};
   ['faits', 'attention', 'cr'].forEach(id => { const el = document.getElementById(id); if (el && el.dataset.dirty) saved[id] = el.value; });
-  const views = { home: vHome, projets: vProjets, 'mes-taches': vMesTaches, taches: vTaches, reunions: vReunions, personnes: vPersonnes, synthese: vSynthese, nouveau: vNouveau, projet: vProjet, parametres: vParametres };
+  const views = { home: vHome, projets: vProjets, 'mes-taches': vMesTaches, taches: vTaches, reunions: vReunions, personnes: vPersonnes, synthese: vSynthese, nouveau: vNouveau, projet: vProjet, parametres: vParametres, personne: vPersonne };
   app.innerHTML = (views[S.route.name] || vHome)();
   Object.entries(saved).forEach(([id, v]) => { const el = document.getElementById(id); if (el) { el.value = v; el.dataset.dirty = '1'; } });
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) { /* champ sans sélection */ } } }
@@ -1360,6 +1449,9 @@ const A = {
   goP: el => go(`#/projet/${el.dataset.k}`),
   print: () => { buildPrint(); setTimeout(() => window.print(), 300); },
   addAccess: () => accessForm(),
+  openPerson: el => go(`#/personne/${el.dataset.id}`),
+  linkProject: el => linkProjectForm(el.dataset.id),
+  unlinkProject: el => { if (confirm(`Retirer ${pname(el.dataset.id)} de ce projet ? Il ou elle n'y aura plus accès.`)) act(async () => { await mutateProject(el.dataset.k, d => { d.equipe = (d.equipe || []).filter(m => m.personId !== el.dataset.id); }, `a retiré ${pname(el.dataset.id)} de l'équipe`); await releaseLock(el.dataset.k); await unshareProject(el.dataset.k, el.dataset.id); }, 'Retiré du projet'); },
   invite: el => sendInvite(el.dataset.email, el.dataset.nom, el.dataset.all === '1'),
   reloadAccess: () => { S.access = null; S.paccess = null; render(); },
   revokeP: el => { if (confirm(`Retirer l'accès de ${el.dataset.n} à ce projet ?`)) act(async () => {
