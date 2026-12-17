@@ -8,6 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
+const APP_VERSION = 8;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -1312,20 +1313,51 @@ function loginScreen(err) {
     <div class="a"><img src="logo.png" alt="Logo ASSDCA"><div><h1 style="font-size:28px;font-weight:800">Suivi des projets</h1><p class="muted" style="font-size:15px">Connectez-vous avec votre compte Microsoft 365 de l'ASSDCA.</p></div>
     ${err ? `<p style="color:#B42318;font-size:14px;margin:0">${esc(err)}</p>` : ''}
     <button class="btn p" id="login" style="width:100%;max-width:340px;min-height:54px;font-size:16px">Se connecter avec Microsoft 365</button>
-    <span class="muted" style="font-size:13px">Un accès manquant ? Contactez le président de l'association.</span><span class="muted" style="font-size:11px">version 7</span></div>
+    <span class="muted" style="font-size:13px">Un accès manquant ? Contactez le président de l'association.</span><span class="muted" style="font-size:11px">version ${APP_VERSION}</span></div>
     <div class="b">${li('users', 'Votre compte, vos droits', 'Chacun se connecte avec son compte. Les droits du dossier SharePoint s’appliquent : consultation ou modification.')}${li('folder', 'Les données restent chez nous', 'Tout est enregistré dans le dossier SharePoint de l’association. Rien n’est stocké ailleurs.')}${li('check', 'Partout', 'Ordinateur, tablette ou téléphone : ajoutez l’application à votre écran d’accueil.')}${li('alert', 'Sans conflit', 'Un projet modifié par quelqu’un d’autre est signalé, et rien n’est écrasé.')}</div>
   </div></div>`;
   document.getElementById('login').onclick = () => store.login();
 }
 
 function fatal(msg, detail) {
-  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button><span class="muted" style="font-size:11px">version 7</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
+  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button><span class="muted" style="font-size:11px">version ${APP_VERSION}</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
   const lo = document.getElementById('lo'); if (lo) lo.onclick = () => store.logout();
 }
+
+/* ---------- Mise à jour automatique ---------- */
+function editing() {
+  const a = document.activeElement;
+  return !!document.getElementById('modal-root').innerHTML || (a && ['TEXTAREA', 'INPUT', 'SELECT'].includes(a.tagName) && a.id !== 'q');
+}
+async function checkUpdate() {
+  let v = 0;
+  try { v = (await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json()).version || 0; } catch (e) { return; }
+  if (v <= APP_VERSION) return;
+  const url = location.origin + location.pathname.replace(/index\.html$/, '') + '?v=' + v + location.hash;
+  let tried = ''; try { tried = sessionStorage.getItem('assdca_maj'); } catch (e) { /* stockage indisponible */ }
+  if (tried !== String(v) && !editing()) {
+    try { sessionStorage.setItem('assdca_maj', String(v)); } catch (e) { /* stockage indisponible */ }
+    location.replace(url);
+    return;
+  }
+  if (!document.getElementById('maj')) {
+    const b = document.createElement('div');
+    b.id = 'maj';
+    b.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:70;background:#1C1C68;color:#fff;border-radius:12px;padding:10px 14px;display:flex;gap:12px;align-items:center;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.25)';
+    b.innerHTML = '<span>Une nouvelle version de l\'application est disponible.</span>';
+    const btn = document.createElement('button');
+    btn.className = 'btn sm'; btn.textContent = 'Mettre à jour';
+    btn.onclick = () => location.replace(url);
+    b.appendChild(btn); document.body.appendChild(b);
+  }
+}
+setInterval(checkUpdate, 300000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 
 /* ---------- Démarrage ---------- */
 async function start() {
   S.route = parseRoute();
+  checkUpdate();
   try {
     S.user = await store.init();
     if (!S.user) { loginScreen(); return; }
