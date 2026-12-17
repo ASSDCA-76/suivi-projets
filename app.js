@@ -145,7 +145,9 @@ const GraphStore = {
     this.account = (res && res.account) || this.app.getAllAccounts()[0] || null;
     if (!this.account) return null;
     this.app.setActiveAccount(this.account);
+    S.step = 'lecture de votre profil Microsoft 365';
     const me = await this.gf('/me?$select=displayName,mail,userPrincipalName');
+    S.step = 'recherche du dossier SharePoint';
     await this.resolveFolder();
     return { nom: me.displayName, email: (me.mail || me.userPrincipalName || '').toLowerCase() };
   },
@@ -180,6 +182,7 @@ const GraphStore = {
       this.rootId = item.id;
       localStorage.setItem(cacheKey, JSON.stringify({ d: this.driveId, r: this.rootId }));
     }
+    S.step = 'création du sous-dossier Projets';
     this.projetsId = (await this.ensureFolder(this.rootId, 'Projets')).id;
   },
   async ensureFolder(parentId, name) {
@@ -193,10 +196,13 @@ const GraphStore = {
     } catch (e) { if (e.code === 409) return this.gf(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}`); throw e; }
   },
   async readJson(parentId, name) {
-    const meta = await this.gf(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}?$select=id,eTag,@microsoft.graph.downloadUrl`, { nullOn404: true });
+    const meta = await this.gf(`/drives/${this.driveId}/items/${parentId}:/${this.enc(name)}`, { nullOn404: true });
     if (!meta) return null;
-    const r = await fetch(meta['@microsoft.graph.downloadUrl'], { cache: 'no-store' });
-    return { data: await r.json(), etag: meta.eTag };
+    const dl = meta['@microsoft.graph.downloadUrl'];
+    const r = dl ? await fetch(dl, { cache: 'no-store' }) : await this.gf(`/drives/${this.driveId}/items/${meta.id}/content`, { raw: true });
+    const txt = await r.text();
+    let data = null; try { data = txt ? JSON.parse(txt) : null; } catch (e) { throw { code: 'json', msg: `Le fichier ${name} est illisible (contenu JSON invalide).` }; }
+    return { data, etag: meta.eTag };
   },
   async writeJson(parentId, name, data, etag) {
     const headers = { 'Content-Type': 'application/json' };
@@ -285,6 +291,7 @@ function countdown(d) {
 
 /* ---------- Chargement et enregistrement ---------- */
 async function loadAll() {
+  S.step = 'lecture des projets et de l\'annuaire';
   const [list, ann] = await Promise.all([store.listProjects(), store.getAnnuaire()]);
   S.projects = new Map(list.map(p => [p.key, p]));
   S.ann = ann.data || { personnes: [], reglages: {} };
@@ -292,6 +299,7 @@ async function loadAll() {
   S.annEtag = ann.etag;
   let me = persons().find(p => (p.email || '').toLowerCase() === S.user.email);
   if (!me) {
+    S.step = 'création de l\'annuaire';
     await mutateAnn(a => { a.personnes.push({ id: uid(), nom: S.user.nom, email: S.user.email, statut: '', fonction: '' }); });
     me = persons().find(p => (p.email || '').toLowerCase() === S.user.email);
   }
@@ -1193,8 +1201,8 @@ function loginScreen(err) {
   document.getElementById('login').onclick = () => store.login();
 }
 
-function fatal(msg) {
-  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p><button class="btn p" onclick="location.reload()">Réessayer</button>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
+function fatal(msg, detail) {
+  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
   const lo = document.getElementById('lo'); if (lo) lo.onclick = () => store.logout();
 }
 
@@ -1210,7 +1218,8 @@ async function start() {
   } catch (e) {
     console.error(e);
     if (e && e.errorCode) { loginScreen('La connexion a échoué. Réessayez.'); return; }
-    fatal(e && e.code === 403 ? 'Votre compte n\'a pas accès au dossier SharePoint des projets. Demandez au président de vous donner l\'accès.' : e && e.code === 404 ? 'Le dossier SharePoint indiqué dans config.js est introuvable.' : (e && e.msg) || 'Erreur inattendue.');
+    const detail = `Étape : ${S.step || 'démarrage'} · code : ${(e && (e.code || e.errorCode || e.name)) || '?'} · ${(e && (e.msg || e.message || e.errorMessage)) || String(e)}`;
+    fatal(e && e.code === 403 ? 'Votre compte n\'a pas accès au dossier SharePoint des projets. Demandez au président de vous donner l\'accès.' : e && e.code === 404 ? 'Le dossier SharePoint indiqué dans config.js est introuvable.' : (e && e.msg) || 'Erreur inattendue.', detail);
   }
 }
 start();
