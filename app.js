@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -720,7 +720,7 @@ function shell(content, crumb) {
       <span class="crumb">${crumb || ''}</span>
       <div class="right">
         <label class="search">${ic('search', 16)}<input type="search" id="q" placeholder="Rechercher un projet, une tâche, une personne" aria-label="Rechercher" autocomplete="off"><div class="sresults" id="sres" hidden></div></label>
-        <a href="#/nouveau" class="btn p newp">${ic('plus', 16)}Nouveau projet</a>${DEMO ? '' : `<button class="btn only-m" data-a="logout" aria-label="Se déconnecter" title="Se déconnecter" style="padding:0 10px">${ic('logout', 18)}</button>`}
+        <a href="#/nouveau" class="btn p newp">${ic('plus', 16)}Nouveau projet</a><a href="#/parametres" class="btn only-m" aria-label="Paramètres" title="Paramètres" style="padding:0 10px">${ic('settings', 18)}</a>${DEMO ? '' : `<button class="btn only-m" data-a="logout" aria-label="Se déconnecter" title="Se déconnecter" style="padding:0 10px">${ic('logout', 18)}</button>`}
       </div>
     </header>
     <main class="content">${content}</main>
