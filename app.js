@@ -56,6 +56,7 @@ const ICON = {
   back: '<path d="M15 18l-6-6 6-6"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/>',
   print: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/>'
 };
 const ic = (n, s = 18, c = 'currentColor') => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
@@ -108,7 +109,16 @@ const DemoStore = {
   async listDocs(key) { return (this.db().docs[key] || []).map(d => Object.assign({ webUrl: '' }, d)); },
   async uploadDoc(key, sub, file) {
     const db = this.db(); (db.docs[key] = db.docs[key] || []).push({ name: file.name, dossier: sub, size: file.size, date: new Date().toISOString() }); this.put(db);
-  }
+  },
+  async listAccess() {
+    const db = this.db();
+    if (!db.access) { db.access = [{ id: 'own', roles: ['owner'], nom: 'Utilisateur démo', email: 'demo@assdca.local', type: 'user', inherited: false }]; this.put(db); }
+    return db.access;
+  },
+  async grantAccess(email, role) { const db = this.db(); db.access = db.access || []; db.access.push({ id: uid(), roles: [role], nom: email, email, type: 'user', inherited: false }); this.put(db); },
+  async setRole(id, role) { const db = this.db(); const a = (db.access || []).find(x => x.id === id); if (a) a.roles = [role]; this.put(db); },
+  async revoke(id) { const db = this.db(); db.access = (db.access || []).filter(x => x.id !== id); this.put(db); },
+  async searchUsers(q) { return persons().filter(p => p.nom.toLowerCase().includes(q.toLowerCase())).map(p => ({ nom: p.nom, email: p.email || '', fonction: p.fonction || '' })); }
 };
 
 /* ---------- Stockage : SharePoint via Microsoft Graph ---------- */
@@ -117,13 +127,13 @@ const GraphStore = {
   label: 'SharePoint',
   sub: 'enregistré',
   app: null, account: null, driveId: null, rootId: null, projetsId: null,
-  async token() {
-    const req = { scopes: SCOPES, account: this.account };
+  async token(scopes) {
+    const req = { scopes: scopes || SCOPES, account: this.account };
     try { return (await this.app.acquireTokenSilent(req)).accessToken; }
     catch (e) { await this.app.acquireTokenRedirect(req); throw e; }
   },
   async gf(path, opt = {}) {
-    const tok = await this.token();
+    const tok = await this.token(opt.scopes);
     const headers = Object.assign({ Authorization: 'Bearer ' + tok }, opt.headers || {});
     const r = await fetch(path.startsWith('http') ? path : G + path, { method: opt.method || 'GET', headers, body: opt.body });
     if (r.status === 404 && opt.nullOn404) return null;
@@ -237,6 +247,29 @@ const GraphStore = {
       } else out.push({ name: it.name, dossier: '', size: it.size, date: it.lastModifiedDateTime, webUrl: it.webUrl });
     }));
     return out;
+  },
+  async listAccess() {
+    const r = await this.gf(`/drives/${this.driveId}/items/${this.rootId}/permissions`);
+    return r.value.map(p => {
+      const g = p.grantedToV2 || {};
+      const u = g.user || g.siteUser || g.group || g.siteGroup || (p.grantedTo && p.grantedTo.user) || {};
+      const isGroup = !!(g.group || g.siteGroup);
+      return { id: p.id, roles: p.roles || [], nom: u.displayName || (p.link ? 'Lien de partage' : '—'), email: (u.email || '').toLowerCase(), type: p.link ? 'link' : isGroup ? 'group' : 'user', inherited: !!p.inheritedFrom };
+    });
+  },
+  grantAccess(email, role, notify, message) {
+    return this.gf(`/drives/${this.driveId}/items/${this.rootId}/invite`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipients: [{ email }], roles: [role], requireSignIn: true, sendInvitation: !!notify, message: notify ? message : undefined })
+    });
+  },
+  setRole(id, role) { return this.gf(`/drives/${this.driveId}/items/${this.rootId}/permissions/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roles: [role] }) }); },
+  revoke(id) { return this.gf(`/drives/${this.driveId}/items/${this.rootId}/permissions/${id}`, { method: 'DELETE' }); },
+  async searchUsers(q) {
+    const s = q.replace(/'/g, "''");
+    const f = `startswith(displayName,'${s}') or startswith(givenName,'${s}') or startswith(surname,'${s}') or startswith(mail,'${s}')`;
+    const r = await this.gf(`/users?$filter=${encodeURIComponent(f)}&$select=displayName,mail,userPrincipalName,jobTitle&$top=8`, { scopes: ['User.ReadBasic.All'] });
+    return r.value.map(u => ({ nom: u.displayName, email: (u.mail || u.userPrincipalName || '').toLowerCase(), fonction: u.jobTitle || '' }));
   },
   async uploadDoc(key, sub, file) {
     const p = this.enc(`Documents/${sub}/${file.name}`);
@@ -664,7 +697,7 @@ async function loadDocs(key) {
 /* ---------- Coquille ---------- */
 function shell(content, crumb) {
   const r = S.route;
-  const nav = [['home', 'Tableau de bord', 'grid', '#/'], ['mes-taches', 'Mes tâches', 'check', '#/mes-taches'], ['taches', 'Toutes les tâches', 'layers', '#/taches'], ['reunions', 'Réunions', 'cal', '#/reunions'], ['personnes', 'Personnes', 'users', '#/personnes'], ['synthese', 'Synthèse CA', 'file', '#/synthese']];
+  const nav = [['home', 'Tableau de bord', 'grid', '#/'], ['mes-taches', 'Mes tâches', 'check', '#/mes-taches'], ['taches', 'Toutes les tâches', 'layers', '#/taches'], ['reunions', 'Réunions', 'cal', '#/reunions'], ['personnes', 'Personnes', 'users', '#/personnes'], ['synthese', 'Synthèse CA', 'file', '#/synthese'], ['parametres', 'Paramètres', 'settings', '#/parametres']];
   const mine = allTasks(t => t.respId === S.meId && t.statut !== 'termine').length;
   const navH = nav.map(([n, l, i, h]) => `<a href="${h}" class="${r.name === n ? 'on' : ''}">${ic(i)}${l}${n === 'mes-taches' && mine ? `<span class="badge">${mine}</span>` : ''}</a>`).join('');
   const plist = activeProjects().map(p => `<a href="#/projet/${p.key}" class="${r.key === p.key ? 'on' : ''}"><span class="dot" style="background:${(POLES[p.data.pole] || POLES.Direction)[2]}"></span>${esc(p.data.nom)}</a>`).join('') || '<span style="padding:0 14px;font-size:13px;color:#A9ABD6">Aucun projet</span>';
@@ -813,7 +846,7 @@ function vPersonnes() {
     <div style="font-size:13px;display:flex;flex-direction:column;gap:4px">${sel.email ? `<a href="mailto:${esc(sel.email)}">${esc(sel.email)}</a>` : ''}${sel.tel ? `<a href="tel:${esc(sel.tel)}">${esc(sel.tel)}</a>` : ''}</div>
     <b style="color:#1C1C68">Affecté à</b>${aff(sel.id).map(p => `<a href="#/projet/${p.key}" style="display:flex;justify-content:space-between;font-size:13.5px;text-decoration:none"><span>${esc(p.data.nom)}</span><span class="muted">${p.data.piloteId === sel.id ? 'pilote' : esc(((p.data.equipe || []).find(m => m.personId === sel.id) || {}).role || 'membre')}</span></a>`).join('') || '<span class="muted">Aucun projet.</span>'}
     <b style="color:#1C1C68">Tâches ouvertes</b><div>${open(sel.id).slice(0, 8).map(x => taskRow(x.t, x.p, true)).join('') || '<span class="muted">Aucune.</span>'}</div></section>` : '';
-  return shell(`<div class="pagehd"><div><h1>Personnes</h1><p>Annuaire commun à tous les projets</p></div><button class="btn p" data-a="newPerson">${ic('plus', 16)}Ajouter une personne</button></div>
+  return shell(`<div class="pagehd"><div><h1>Personnes</h1><p>Annuaire commun à tous les projets</p></div><div class="chips"><a href="#/parametres" class="btn">${ic('settings', 16)}Gérer les accès</a><button class="btn p" data-a="newPerson">${ic('plus', 16)}Ajouter à l'annuaire</button></div></div>
   <div class="cols"><div class="l"><section class="card flush"><div class="scroll"><table class="t"><thead><tr><th>Nom</th><th>Statut</th><th>Fonction</th><th>Projets</th><th>Tâches ouvertes</th></tr></thead><tbody>${rows}</tbody></table></div></section></div><div class="r">${detail}</div></div>`, '<b>Personnes</b>');
 }
 
@@ -1027,6 +1060,82 @@ function vProjet() {
   return shell(pHeader(p, tab) + body(p), crumb);
 }
 
+/* ---------- Paramètres et accès ---------- */
+const ROLE_L = r => r.includes('owner') ? 'Propriétaire' : r.includes('write') ? 'Modification' : 'Lecture';
+const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, '');
+async function loadAccess() {
+  S.accessLoading = true;
+  try { S.access = await store.listAccess(); S.accessErr = ''; }
+  catch (e) { S.access = []; S.accessErr = e.code === 403 ? 'Seuls les propriétaires du dossier SharePoint peuvent voir et gérer les accès.' : (e.msg || 'Lecture des accès impossible.'); }
+  S.accessLoading = false;
+  if (S.route.name === 'parametres') render();
+}
+function vParametres() {
+  if (!S.access && !S.accessLoading) loadAccess();
+  const list = (S.access || []).slice().sort((a, b) => (a.type === 'user' ? 0 : 1) - (b.type === 'user' ? 0 : 1) || a.nom.localeCompare(b.nom, 'fr'));
+  const rows = list.map(a => {
+    const mine = a.email && a.email === S.user.email;
+    const editable = !a.inherited && a.type !== 'link' && !a.roles.includes('owner') && !mine;
+    const who = a.type === 'group' ? `${esc(a.nom)}<br><small class="muted">Groupe</small>` : a.type === 'link' ? `${esc(a.nom)}<br><small class="muted">Toute personne disposant du lien</small>` : `${esc(a.nom)}${mine ? ' (vous)' : ''}${a.email ? `<br><small class="muted">${esc(a.email)}</small>` : ''}`;
+    const droit = editable ? `<select data-chg="setRole" data-id="${esc(a.id)}" style="min-height:36px;border:1px solid #D0D5DD;border-radius:8px;padding:0 8px">${opts([['write', 'Modification'], ['read', 'Lecture']], a.roles.includes('write') ? 'write' : 'read')}</select>` : ROLE_L(a.roles);
+    return `<tr><td>${who}</td><td>${droit}</td><td>${a.inherited ? '<span class="muted">Hérité du dossier parent</span>' : 'Direct'}</td><td style="text-align:right">${editable ? `<button class="btn sm d" data-a="revokeAccess" data-id="${esc(a.id)}" data-n="${esc(a.nom)}">Retirer</button>` : ''}</td></tr>`;
+  }).join('');
+  return shell(`<div class="pagehd"><div><h1>Paramètres</h1><p>Accès à l'application et réglages communs</p></div></div>
+  <section class="card flush">
+    <div class="hd" style="padding:18px 20px 4px"><h2>Qui a accès</h2><div class="chips"><button class="btn" data-a="reloadAccess">${ic('refresh', 15)}Actualiser</button><button class="btn p" data-a="addAccess">${ic('plus', 16)}Donner l'accès</button></div></div>
+    <p class="muted" style="margin:0;padding:0 20px 12px;font-size:13px">Ces droits sont ceux du dossier SharePoint des projets : « Modification » permet de créer et mettre à jour, « Lecture » de consulter seulement.</p>
+    ${S.accessErr ? `<div style="padding:0 20px 20px">${empty(esc(S.accessErr))}</div>` : !S.access ? `<div style="padding:0 20px 20px">${empty('Chargement des accès…')}</div>` : `<div class="scroll"><table class="t"><thead><tr><th>Personne</th><th>Droit</th><th>Origine</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`}
+  </section>
+  <section class="card"><h2>Réglages</h2>
+    <label class="muted" style="display:flex;align-items:center;gap:10px;font-weight:700;flex-wrap:wrap">Date du prochain conseil d'administration <input type="date" id="cadate" value="${esc(S.ann.reglages.prochainCA || '')}" style="min-height:40px;border:1px solid #D0D5DD;border-radius:10px;padding:0 10px"></label>
+    <p class="muted" style="margin:0;font-size:13px">Adresse de l'application à communiquer : <a href="${esc(appUrl())}">${esc(appUrl())}</a></p>
+  </section>`, '<b>Paramètres</b>');
+}
+function accessForm() {
+  openForm({
+    title: 'Donner l\'accès à l\'application',
+    fields: [
+      { n: 'q', l: 'Rechercher dans Microsoft 365 (nom ou prénom)', full: true, ph: 'Tapez au moins 2 lettres' },
+      { n: 'nom', l: 'Prénom et nom', req: true },
+      { n: 'email', l: 'E-mail Microsoft 365', t: 'email', req: true },
+      { n: 'droit', l: 'Droit', t: 'select', o: [['write', 'Modification'], ['read', 'Lecture']] },
+      { n: 'statut', l: 'Statut', t: 'select', o: [['', '—'], ...PERS_STATUTS.map(x => [x, x])] },
+      { n: 'fonction', l: 'Fonction', full: true },
+      { n: 'notify', l: 'Prévenir la personne par e-mail, avec le lien de l\'application', t: 'checkbox', full: true, def: true }
+    ],
+    submit: 'Donner l\'accès',
+    after: form => {
+      const box = document.createElement('div');
+      box.className = 'full'; box.style.cssText = 'display:flex;flex-direction:column;gap:4px;margin-top:-6px';
+      form.elements.q.closest('label').after(box);
+      let t = null;
+      form.elements.q.addEventListener('input', () => {
+        clearTimeout(t);
+        const q = form.elements.q.value.trim();
+        if (q.length < 2) { box.innerHTML = ''; return; }
+        t = setTimeout(async () => {
+          try {
+            const res = await store.searchUsers(q);
+            box.innerHTML = res.length ? res.map((u, i) => `<button type="button" class="btn sm" style="justify-content:flex-start" data-i="${i}">${esc(u.nom)} <span class="muted" style="font-weight:400">${esc(u.email)}</span></button>`).join('') : '<span class="muted" style="font-size:13px">Aucun résultat : saisissez le nom et l\'e-mail ci-dessous.</span>';
+            box.querySelectorAll('button').forEach(b => { b.onclick = () => { const u = res[+b.dataset.i]; form.elements.nom.value = u.nom; form.elements.email.value = u.email; if (u.fonction && !form.elements.fonction.value) form.elements.fonction.value = u.fonction; box.innerHTML = ''; }; });
+          } catch (e) { box.innerHTML = '<span class="muted" style="font-size:13px">Recherche indisponible : saisissez le nom et l\'e-mail ci-dessous.</span>'; }
+        }, 300);
+      });
+    },
+    onSubmit: v => act(async () => {
+      const email = v.email.toLowerCase();
+      try { await store.grantAccess(email, v.droit, v.notify, `Vous avez accès au suivi des projets de l'ASSDCA : ${appUrl()}`); }
+      catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent donner des accès.' }; throw e; }
+      await mutateAnn(a => {
+        const p = a.personnes.find(x => (x.email || '').toLowerCase() === email);
+        if (p) { p.statut = v.statut || p.statut; p.fonction = v.fonction || p.fonction; }
+        else a.personnes.push({ id: uid(), nom: v.nom, email, statut: v.statut, fonction: v.fonction });
+      });
+      S.access = null;
+    }, `${v.nom} a maintenant accès`)
+  });
+}
+
 /* ---------- Synthèse CA ---------- */
 function syntheseData() {
   const ps = activeProjects().filter(p => p.data.inclureCA !== false);
@@ -1092,7 +1201,7 @@ function render() {
   const keep = active && active.id && ['q', 'faits', 'attention', 'cr'].includes(active.id) ? { id: active.id, v: active.value, s: active.selectionStart } : null;
   const saved = {};
   ['faits', 'attention', 'cr'].forEach(id => { const el = document.getElementById(id); if (el && el.dataset.dirty) saved[id] = el.value; });
-  const views = { home: vHome, projets: vProjets, 'mes-taches': vMesTaches, taches: vTaches, reunions: vReunions, personnes: vPersonnes, synthese: vSynthese, nouveau: vNouveau, projet: vProjet };
+  const views = { home: vHome, projets: vProjets, 'mes-taches': vMesTaches, taches: vTaches, reunions: vReunions, personnes: vPersonnes, synthese: vSynthese, nouveau: vNouveau, projet: vProjet, parametres: vParametres };
   app.innerHTML = (views[S.route.name] || vHome)();
   Object.entries(saved).forEach(([id, v]) => { const el = document.getElementById(id); if (el) { el.value = v; el.dataset.dirty = '1'; } });
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) { /* champ sans sélection */ } } }
@@ -1135,7 +1244,10 @@ const A = {
   selPerson: el => { S.route.sel = el.dataset.id; if (S.route.name !== 'personnes') go('#/personnes'); setTimeout(() => { S.route.sel = el.dataset.id; render(); }, 0); },
   refreshP: () => refreshProject(K()).then(render),
   goP: el => go(`#/projet/${el.dataset.k}`),
-  print: () => { buildPrint(); setTimeout(() => window.print(), 300); }
+  print: () => { buildPrint(); setTimeout(() => window.print(), 300); },
+  addAccess: () => accessForm(),
+  reloadAccess: () => { S.access = null; render(); },
+  revokeAccess: el => { if (confirm(`Retirer l'accès de ${el.dataset.n} ?`)) act(async () => { try { await store.revoke(el.dataset.id); } catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent retirer des accès.' }; throw e; } S.access = null; }, 'Accès retiré'); }
 };
 
 document.addEventListener('click', e => {
@@ -1150,6 +1262,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.chg === 'toggleTask') toggleTask(el.dataset.k, el.dataset.t, el.checked);
+  if (el.dataset.chg === 'setRole') act(async () => { try { await store.setRole(el.dataset.id, el.value); } catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent modifier les accès.' }; throw e; } S.access = null; }, 'Droit modifié');
   if (el.classList.contains('fsel')) { S.filt[el.dataset.f] = el.value; render(); }
   if (el.id === 'cadate') act(() => mutateAnn(a => { a.reglages.prochainCA = el.value; }), 'Date du CA enregistrée');
   if (el.name === 'modele' && el.form && el.form.id === 'newp') el.form.elements.lots.value = MODELES[el.value].join('\n');
@@ -1195,14 +1308,14 @@ function loginScreen(err) {
     <div class="a"><img src="logo.png" alt="Logo ASSDCA"><div><h1 style="font-size:28px;font-weight:800">Suivi des projets</h1><p class="muted" style="font-size:15px">Connectez-vous avec votre compte Microsoft 365 de l'ASSDCA.</p></div>
     ${err ? `<p style="color:#B42318;font-size:14px;margin:0">${esc(err)}</p>` : ''}
     <button class="btn p" id="login" style="width:100%;max-width:340px;min-height:54px;font-size:16px">Se connecter avec Microsoft 365</button>
-    <span class="muted" style="font-size:13px">Un accès manquant ? Contactez le président de l'association.</span><span class="muted" style="font-size:11px">version 5</span></div>
+    <span class="muted" style="font-size:13px">Un accès manquant ? Contactez le président de l'association.</span><span class="muted" style="font-size:11px">version 6</span></div>
     <div class="b">${li('users', 'Votre compte, vos droits', 'Chacun se connecte avec son compte. Les droits du dossier SharePoint s’appliquent : consultation ou modification.')}${li('folder', 'Les données restent chez nous', 'Tout est enregistré dans le dossier SharePoint de l’association. Rien n’est stocké ailleurs.')}${li('check', 'Partout', 'Ordinateur, tablette ou téléphone : ajoutez l’application à votre écran d’accueil.')}${li('alert', 'Sans conflit', 'Un projet modifié par quelqu’un d’autre est signalé, et rien n’est écrasé.')}</div>
   </div></div>`;
   document.getElementById('login').onclick = () => store.login();
 }
 
 function fatal(msg, detail) {
-  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button><span class="muted" style="font-size:11px">version 5</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
+  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button><span class="muted" style="font-size:11px">version 6</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
   const lo = document.getElementById('lo'); if (lo) lo.onclick = () => store.logout();
 }
 
