@@ -440,6 +440,14 @@ body:has(.cmp-ovl){overflow:hidden}
   .cacd{text-align:left}
 }
 
+.usr{display:flex;flex-direction:column;gap:4px;margin-top:-6px}
+.usri{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;font:inherit;text-align:left;cursor:pointer;color:inherit}
+.usri:hover{border-color:var(--navy);background:#F7F8FC}
+.usri span{display:flex;flex-direction:column;min-width:0}
+.usri b{font-size:14px}
+.usri small{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.usrok{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#067647}
+
 /* Kanban */
 .kanban{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:start}
 .kcol{background:#E6EAEA;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:10px;min-height:120px}

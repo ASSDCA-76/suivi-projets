@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 26;
+const APP_VERSION = 27;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -858,11 +858,40 @@ function partenaireForm(key, pa) {
   });
 }
 
+/* Recherche des comptes Microsoft 365 (Entra ID) */
+function userSearch(form, field) {
+  const inp = form.elements[field]; if (!inp) return;
+  const box = document.createElement('div');
+  box.className = 'full usr'; box.setAttribute('role', 'listbox');
+  inp.closest('label').after(box);
+  inp.setAttribute('autocomplete', 'off');
+  let t = null, n = 0;
+  inp.addEventListener('input', () => {
+    clearTimeout(t);
+    const q = inp.value.trim();
+    if (q.length < 2) { box.innerHTML = ''; return; }
+    box.innerHTML = '<span class="muted" style="font-size:13px">Recherche dans Microsoft 365…</span>';
+    const my = ++n;
+    t = setTimeout(async () => {
+      try {
+        const res = await store.searchUsers(q);
+        if (my !== n) return;
+        box.innerHTML = res.length ? res.map((u, i) => `<button type="button" class="usri" data-i="${i}">${av(u.nom, 28)}<span><b>${esc(u.nom)}</b><small>${esc(u.email)}${u.fonction ? ' · ' + esc(u.fonction) : ''}</small></span></button>`).join('') : '<span class="muted" style="font-size:13px">Aucun compte Microsoft 365 trouvé : saisissez le nom et l\'e-mail vous-même.</span>';
+        box.querySelectorAll('button').forEach(b => { b.onclick = () => { const u = res[+b.dataset.i]; if (form.elements.nom) form.elements.nom.value = u.nom; if (form.elements.email) form.elements.email.value = u.email; if (u.fonction && form.elements.fonction && !form.elements.fonction.value) form.elements.fonction.value = u.fonction; if (field !== 'nom') inp.value = u.nom; box.innerHTML = `<span class="usrok">${ic('check', 14)}Compte Microsoft 365 sélectionné : ${esc(u.email)}</span>`; }; });
+      } catch (e) {
+        if (my !== n) return;
+        const m = String(e && e.message || e);
+        box.innerHTML = `<span class="muted" style="font-size:13px">La recherche dans Microsoft 365 n'a pas répondu${/consent|AADSTS65001|interaction|403|Authorization/i.test(m) ? ' : l\'autorisation « User.ReadBasic.All » doit être accordée à l\'application dans Entra ID (consentement administrateur)' : ''}. Saisissez le nom et l'e-mail vous-même.</span>`;
+      }
+    }, 300);
+  });
+}
+
 function personForm(pe) {
   openForm({
     title: pe ? 'Modifier la fiche' : 'Ajouter une personne',
     fields: [
-      { n: 'nom', l: 'Prénom et nom', req: true, full: true },
+      { n: 'nom', l: pe ? 'Prénom et nom' : 'Prénom et nom (tapez pour chercher dans Microsoft 365)', req: true, full: true },
       { n: 'email', l: 'E-mail Microsoft 365', t: 'email', full: true, ph: 'prenom.nom@…' },
       { n: 'statut', l: 'Statut', t: 'select', o: [['', '—'], ...PERS_STATUTS.map(x => [x, x])] },
       { n: 'fonction', l: 'Fonction' },
@@ -871,6 +900,7 @@ function personForm(pe) {
       { n: 'recap', l: 'Recevoir le récapitulatif hebdomadaire par e-mail', t: 'checkbox', full: true, def: true }
     ],
     values: pe || {},
+    after: form => { if (!pe) userSearch(form, 'nom'); },
     onSubmit: v => { v.email = (v.email || '').toLowerCase(); act(() => mutateAnn(a => { if (pe) Object.assign(a.personnes.find(x => x.id === pe.id), v); else a.personnes.push(Object.assign({ id: uid() }, v)); }), 'Fiche enregistrée'); },
     onDelete: pe && pe.id !== S.meId ? () => act(async () => { await mutateAnn(a => { a.personnes = a.personnes.filter(x => x.id !== pe.id); }); go('#/personnes'); }, 'Personne retirée de l\'annuaire') : null
   });
@@ -1848,24 +1878,7 @@ function accessForm() {
       { n: 'notify', l: 'Envoyer aussi l\'e-mail automatique de SharePoint', t: 'checkbox', full: true, def: false }
     ],
     submit: 'Donner l\'accès',
-    after: form => {
-      const box = document.createElement('div');
-      box.className = 'full'; box.style.cssText = 'display:flex;flex-direction:column;gap:4px;margin-top:-6px';
-      form.elements.q.closest('label').after(box);
-      let t = null;
-      form.elements.q.addEventListener('input', () => {
-        clearTimeout(t);
-        const q = form.elements.q.value.trim();
-        if (q.length < 2) { box.innerHTML = ''; return; }
-        t = setTimeout(async () => {
-          try {
-            const res = await store.searchUsers(q);
-            box.innerHTML = res.length ? res.map((u, i) => `<button type="button" class="btn sm" style="justify-content:flex-start" data-i="${i}">${esc(u.nom)} <span class="muted" style="font-weight:400">${esc(u.email)}</span></button>`).join('') : '<span class="muted" style="font-size:13px">Aucun résultat : saisissez le nom et l\'e-mail ci-dessous.</span>';
-            box.querySelectorAll('button').forEach(b => { b.onclick = () => { const u = res[+b.dataset.i]; form.elements.nom.value = u.nom; form.elements.email.value = u.email; if (u.fonction && !form.elements.fonction.value) form.elements.fonction.value = u.fonction; box.innerHTML = ''; }; });
-          } catch (e) { box.innerHTML = '<span class="muted" style="font-size:13px">Recherche indisponible : saisissez le nom et l\'e-mail ci-dessous.</span>'; }
-        }, 300);
-      });
-    },
+    after: form => userSearch(form, 'q'),
     onSubmit: v => act(async () => {
       const email = v.email.toLowerCase();
       await mutateAnn(a => {
