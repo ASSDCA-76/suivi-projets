@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -203,7 +203,7 @@ const GraphStore = {
   async init() {
     this.app = new msal.PublicClientApplication({
       auth: { clientId: CFG.clientId, authority: 'https://login.microsoftonline.com/' + (CFG.tenantId || 'organizations'), redirectUri: location.origin + location.pathname.replace(/index\.html$/, '') },
-      cache: { cacheLocation: 'localStorage' }
+      cache: { cacheLocation: 'sessionStorage' }
     });
     await this.app.initialize();
     const res = await this.app.handleRedirectPromise();
@@ -2245,8 +2245,9 @@ function loginScreen(err) {
 }
 
 function fatal(msg, detail) {
-  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button><span class="muted" style="font-size:11px">version ${APP_VERSION}</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
+  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" id="retry">Réessayer</button><span class="muted" style="font-size:11px">version ${APP_VERSION}</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
   const lo = document.getElementById('lo'); if (lo) lo.onclick = () => store.logout();
+  const rt = document.getElementById('retry'); if (rt) rt.onclick = () => location.reload();
 }
 
 /* ---------- Calendrier ---------- */
