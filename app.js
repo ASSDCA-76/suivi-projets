@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -409,19 +409,40 @@ async function loadAll() {
   S.annEtag = ann.etag;
   const list = await store.listProjects(S.ann.index);
   S.projects = new Map(list.map(p => [p.key, p]));
-  let me = persons().find(p => (p.email || '').toLowerCase() === S.user.email);
-  if (!me) {
-    S.step = 'création de l\'annuaire';
-    await mutateAnn(a => { a.personnes.push({ id: uid(), nom: S.user.nom, email: S.user.email, statut: '', fonction: '' }); });
-    me = persons().find(p => (p.email || '').toLowerCase() === S.user.email);
+  S.step = 'vérification de votre accès';
+  const bootAdmin = DEMO || (CFG.admins || []).map(x => x.toLowerCase()).includes(S.user.email);
+  // Première mise en place des accès (faite par un administrateur de config.js) : chacun garde l'accès qu'il avait dans un projet, les comptes ajoutés automatiquement sont retirés
+  if (!S.ann.reglages.accesInit && bootAdmin && !DEMO) {
+    const inTeam = id => list.some(p => p.data.piloteId === id || (p.data.equipe || []).some(m => m.personId === id));
+    await mutateAnn(a => {
+      a.personnes = a.personnes.filter(x => (CFG.admins || []).map(y => y.toLowerCase()).includes((x.email || '').toLowerCase()) || inTeam(x.id) || x.statut || x.fonction);
+      a.personnes.forEach(x => { if ((CFG.admins || []).map(y => y.toLowerCase()).includes((x.email || '').toLowerCase())) x.acces = 'admin'; else if (inTeam(x.id)) x.acces = 'membre'; });
+      a.reglages.accesInit = new Date().toISOString(); a.demandesAcces = a.demandesAcces || [];
+    });
   }
-  S.meId = me && me.id;
+  let me = persons().find(p => (p.email || '').toLowerCase() === S.user.email);
+  if (bootAdmin && (!me || me.acces !== 'admin')) { await mutateAnn(a => { const x = a.personnes.find(y => (y.email || '').toLowerCase() === S.user.email); if (x) x.acces = 'admin'; else a.personnes.push({ id: uid(), nom: S.user.nom, email: S.user.email, statut: '', fonction: '', acces: 'admin' }); }); me = persons().find(p => (p.email || '').toLowerCase() === S.user.email); }
+  S.acces = me && me.acces;
+  if (!S.acces) { await requestAccess(); return; }
+  S.meId = me.id;
+  // Un membre ne voit que les projets où il est pilote ou dans l'équipe
+  for (const [k, p] of [...S.projects]) if (!canSee(p)) S.projects.delete(k);
   if (store.listed && list.some(p => !S.ann.index.includes(p.key))) {
     try { await mutateAnn(a => { a.index = [...new Set([...(a.index || []), ...list.map(p => p.key)])]; }); } catch (e) { /* lecture seule */ }
   }
   S.loaded = true;
 }
 
+const isAdm = () => S.acces === 'admin';
+const canSee = p => isAdm() || (S.meId && (p.data.piloteId === S.meId || (p.data.equipe || []).some(m => m.personId === S.meId)));
+async function requestAccess() {
+  S.pending = true;
+  let ok = true;
+  const deja = (S.ann.demandesAcces || []).some(d => d.email === S.user.email);
+  if (!deja) { try { await mutateAnn(a => { a.demandesAcces = a.demandesAcces || []; a.demandesAcces.push({ email: S.user.email, nom: S.user.nom, le: new Date().toISOString() }); }); } catch (e) { ok = false; } }
+  S.projects = new Map(); S.ann = { personnes: [], reglages: {} };
+  pendingScreen(ok);
+}
 async function mutateAnn(fn) {
   for (let i = 0; i < 4; i++) {
     if (i > 0) { const a = await store.getAnnuaire(); S.ann = a.data || { personnes: [], reglages: {} }; S.annEtag = a.etag; }
@@ -474,7 +495,7 @@ async function releaseLock(key) {
 async function refreshProject(key) {
   try {
     const p = await store.getProject(key);
-    if (p && (!S.projects.get(key) || S.projects.get(key).etag !== p.etag)) { S.projects.set(key, p); render(); }
+    if (p && canSee(p) && (!S.projects.get(key) || S.projects.get(key).etag !== p.etag)) { S.projects.set(key, p); render(); }
   } catch (e) { /* hors ligne */ }
 }
 
@@ -1012,7 +1033,7 @@ function shell(content, crumb) {
     <button class="radd" data-a="addMenu" aria-label="Ajouter" title="Ajouter une tâche, une réunion, un document…">${ic('plus', 26)}</button>
     <div class="rfoot">
       <a href="#/ca" class="rca" title="Présenter les projets au conseil d'administration">${ic('present', 20)}<span>Mode CA</span></a>
-      <a href="#/parametres" class="rset${n === 'parametres' ? ' on' : ''}" aria-label="Paramètres" title="Paramètres">${ic('settings', 20)}</a>
+      ${isAdm() ? `<a href="#/parametres" class="rset${n === 'parametres' ? ' on' : ''}" aria-label="Paramètres" title="Paramètres">${ic('settings', 20)}${(S.ann.demandesAcces || []).length ? `<span class="badge">${S.ann.demandesAcces.length}</span>` : ''}</a>` : ''}
       ${DEMO ? `<button class="rme" data-a="resetDemo" title="Effacer la démo">${av(S.user.nom, 36, '#fff', '#1C1C68')}</button>` : `<button class="rme" data-a="logout" title="${esc(S.user.nom)} · se déconnecter">${av(S.user.nom, 36, '#fff', '#1C1C68')}</button>`}
     </div>
   </aside>
@@ -1022,7 +1043,7 @@ function shell(content, crumb) {
       <span class="crumb">${crumb || ''}</span>
       <div class="right">
         <label class="search">${ic('search', 16)}<input type="search" id="q" placeholder="Rechercher…" aria-label="Rechercher" autocomplete="off"><kbd class="hide-m">Ctrl K</kbd><div class="sresults" id="sres" hidden></div></label>
-        <a href="#/parametres" class="btn only-m" aria-label="Paramètres" title="Paramètres" style="padding:0 10px">${ic('settings', 18)}</a>${DEMO ? '' : `<button class="btn only-m" data-a="logout" aria-label="Se déconnecter" title="Se déconnecter" style="padding:0 10px">${ic('logout', 18)}</button>`}
+        ${isAdm() ? `<a href="#/parametres" class="btn only-m" aria-label="Paramètres" title="Paramètres" style="padding:0 10px">${ic('settings', 18)}</a>` : ''}${DEMO ? '' : `<button class="btn only-m" data-a="logout" aria-label="Se déconnecter" title="Se déconnecter" style="padding:0 10px">${ic('logout', 18)}</button>`}
       </div>
     </header>
     <main class="content">${content}</main>
@@ -1254,7 +1275,7 @@ function vPersonnes() {
     <div style="font-size:13px;display:flex;flex-direction:column;gap:4px">${sel.email ? `<a href="mailto:${esc(sel.email)}">${esc(sel.email)}</a>` : ''}</div>
     <b style="color:#1C1C68">Affecté à</b>${aff(sel.id).map(p => `<a href="#/projet/${p.key}" style="display:flex;justify-content:space-between;font-size:13.5px;text-decoration:none"><span>${esc(p.data.nom)}</span><span class="muted">${p.data.piloteId === sel.id ? 'pilote' : esc(((p.data.equipe || []).find(m => m.personId === sel.id) || {}).role || 'membre')}</span></a>`).join('') || '<span class="muted">Aucun projet.</span>'}
     <b style="color:#1C1C68">Tâches ouvertes</b><div>${open(sel.id).slice(0, 8).map(x => taskRow(x.t, x.p, true)).join('') || '<span class="muted">Aucune.</span>'}</div></section>` : '';
-  return shell(`<div class="pagehd"><div><h1>Personnes</h1><p>Annuaire commun à tous les projets</p></div><div class="chips"><a href="#/parametres" class="btn">${ic('settings', 16)}Gérer les accès</a><button class="btn p" data-a="newPerson">${ic('plus', 16)}Ajouter à l'annuaire</button></div></div>
+  return shell(`<div class="pagehd"><div><h1>Personnes</h1><p>Annuaire commun à tous les projets</p></div><div class="chips">${isAdm() ? `<a href="#/parametres" class="btn">${ic('settings', 16)}Gérer les accès</a>` : ''}<button class="btn p" data-a="newPerson">${ic('plus', 16)}Ajouter à l'annuaire</button></div></div>
   <section class="card flush"><div class="scroll"><table class="t"><thead><tr><th>Nom</th><th>Statut</th><th>Fonction</th><th>Projets</th><th>Tâches ouvertes</th></tr></thead><tbody>${rows}</tbody></table></div></section>`, '<b>Personnes</b>');
 }
 
@@ -1846,7 +1867,15 @@ function vParametres() {
     const droit = editable ? `<select data-chg="setRole" data-id="${esc(a.id)}" style="min-height:36px;border:1px solid #D0D5DD;border-radius:8px;padding:0 8px">${opts([['write', 'Modification'], ['read', 'Lecture']], a.roles.includes('write') ? 'write' : 'read')}</select>` : ROLE_L(a.roles);
     return `<tr><td>${who}</td><td>${droit}</td><td>${a.inherited ? '<span class="muted">Hérité du dossier parent</span>' : 'Direct'}</td><td style="text-align:right;white-space:nowrap">${a.type === 'user' && !mine ? inviteBtn(a.email, a.nom, true) + ' ' : ''}${editable ? `<button class="btn sm d" data-a="revokeAccess" data-id="${esc(a.id)}" data-n="${esc(a.nom)}">Retirer</button>` : ''}</td></tr>`;
   }).join('');
+  const dem = S.ann.demandesAcces || [];
+  const acc = persons().filter(x => x.acces).sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
   return shell(`<div class="pagehd"><div><h1>Paramètres</h1><p>Accès à l'application et réglages communs</p></div></div>
+  <section class="card flush"><div class="hd" style="padding:18px 20px 4px"><h2>Demandes d'accès${dem.length ? ` <span class="badge" style="position:static;display:inline-flex">${dem.length}</span>` : ''}</h2></div>
+    <p class="muted" style="margin:0;padding:0 20px 12px;font-size:13px">Toute personne qui se connecte sans avoir été approuvée arrive ici et ne voit rien de l'application tant qu'elle n'est pas approuvée.</p>
+    ${dem.length ? `<div class="scroll"><table class="t"><thead><tr><th>Personne</th><th>Demandé le</th><th></th></tr></thead><tbody>${dem.map(d => `<tr><td>${esc(d.nom)}<br><small class="muted">${esc(d.email)}</small></td><td>${new Date(d.le).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</td><td style="text-align:right;white-space:nowrap"><button class="btn sm p" data-a="approveReq" data-e="${esc(d.email)}">Approuver</button> <button class="btn sm d" data-a="refuseReq" data-e="${esc(d.email)}">Refuser</button></td></tr>`).join('')}</tbody></table></div>` : `<div style="padding:0 20px 20px">${empty('Aucune demande en attente.')}</div>`}</section>
+  <section class="card flush"><div class="hd" style="padding:18px 20px 4px"><h2>Accès à l'application</h2></div>
+    <p class="muted" style="margin:0;padding:0 20px 12px;font-size:13px">Seules ces personnes peuvent entrer dans l'application. <b>Administrateur</b> : tous les projets et les paramètres. <b>Membre</b> : uniquement les projets dont il est pilote ou membre de l'équipe.</p>
+    <div class="scroll"><table class="t"><thead><tr><th>Personne</th><th>Accès</th><th></th></tr></thead><tbody>${acc.map(x => `<tr><td>${esc(x.nom)}${x.id === S.meId ? ' (vous)' : ''}<br><small class="muted">${esc(x.email || '')}</small></td><td>${x.id === S.meId ? 'Administrateur' : `<select data-chg="setAcces" data-id="${x.id}" style="min-height:36px;border:1px solid #D0D5DD;border-radius:8px;padding:0 8px">${opts([['admin', 'Administrateur'], ['membre', 'Membre']], x.acces)}</select>`}</td><td style="text-align:right">${x.id === S.meId ? '' : `<button class="btn sm d" data-a="removeAcces" data-id="${x.id}">Retirer l'accès</button>`}</td></tr>`).join('')}</tbody></table></div></section>
   <section class="card flush">
     <div class="hd" style="padding:18px 20px 4px"><h2>Qui a accès</h2><div class="chips"><button class="btn" data-a="reloadAccess">${ic('refresh', 15)}Actualiser</button><button class="btn p" data-a="addAccess">${ic('plus', 16)}Donner l'accès</button></div></div>
     <p class="muted" style="margin:0;padding:0 20px 12px;font-size:13px">Ces droits sont ceux du dossier SharePoint des projets : « Modification » permet de créer et mettre à jour, « Lecture » de consulter seulement.</p>
@@ -1864,8 +1893,8 @@ function vParametres() {
     <p class="muted" style="margin:0;font-size:13px">Adresse de l'application à communiquer : <a href="${esc(appUrl())}">${esc(appUrl())}</a></p>
   </section>`, '<b>Paramètres</b>');
 }
-function accessForm() {
-  openForm({
+function accessForm(pre) {
+  openForm({ values: pre || {},
     title: 'Donner l\'accès à l\'application',
     fields: [
       { n: 'q', l: 'Rechercher dans Microsoft 365 (nom ou prénom)', full: true, ph: 'Tapez au moins 2 lettres' },
@@ -1883,8 +1912,10 @@ function accessForm() {
       const email = v.email.toLowerCase();
       await mutateAnn(a => {
         const p = a.personnes.find(x => (x.email || '').toLowerCase() === email);
-        if (p) { p.statut = v.statut || p.statut; p.fonction = v.fonction || p.fonction; }
-        else a.personnes.push({ id: uid(), nom: v.nom, email, statut: v.statut, fonction: v.fonction });
+        const acces = v.portee.includes('__all') ? 'admin' : 'membre';
+        if (p) { p.statut = v.statut || p.statut; p.fonction = v.fonction || p.fonction; if (p.acces !== 'admin') p.acces = acces; }
+        else a.personnes.push({ id: uid(), nom: v.nom, email, statut: v.statut, fonction: v.fonction, acces });
+        a.demandesAcces = (a.demandesAcces || []).filter(d => d.email !== email);
       });
       const pid = persons().find(x => (x.email || '').toLowerCase() === email).id;
       try {
@@ -1971,6 +2002,7 @@ function render() {
   const saved = {};
   ['faits', 'attention', 'cr'].forEach(id => { const el = document.getElementById(id); if (el && el.dataset.dirty) saved[id] = el.value; });
   const views = { agenda: vAgenda, ca: vCA, home: vHome, projets: vProjets, 'mes-taches': vMesTaches, taches: vTaches, reunions: vReunions, personnes: vPersonnes, synthese: vSynthese, nouveau: vNouveau, projet: vProjet, parametres: vParametres, personne: vPersonne };
+  if ((S.route.name === 'parametres' || S.route.name === 'nouveau') && !isAdm()) S.route = { name: 'home' };
   app.innerHTML = (views[S.route.name] || vHome)();
   Object.entries(saved).forEach(([id, v]) => { const el = document.getElementById(id); if (el) { el.value = v; el.dataset.dirty = '1'; } });
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) { /* champ sans sélection */ } } }
@@ -2016,6 +2048,15 @@ const A = {
   goP: el => go(`#/projet/${el.dataset.k}`),
   print: () => { buildPrint(); setTimeout(() => window.print(), 300); },
   addAccess: () => accessForm(),
+  approveReq: el => { const d = (S.ann.demandesAcces || []).find(x => x.email === el.dataset.e); accessForm({ nom: d.nom, email: d.email, droit: 'write' }); },
+  refuseReq: el => { if (confirm('Refuser la demande de ' + el.dataset.e + ' ?')) act(() => mutateAnn(a => { a.demandesAcces = (a.demandesAcces || []).filter(x => x.email !== el.dataset.e); }), 'Demande refusée'); },
+  removeAcces: el => { const x = persons().find(y => y.id === el.dataset.id); if (!confirm(`Retirer l'accès de ${x.nom} à l'application ? Ses droits sur le dossier SharePoint des projets seront aussi retirés.`)) return; act(async () => {
+    await mutateAnn(a => { const y = a.personnes.find(z => z.id === x.id); delete y.acces; });
+    const em = (x.email || '').toLowerCase(); let left = 0;
+    for (const item of [undefined, ...[...S.projects.keys()]]) { try { for (const g of (await store.listAccess(item)).filter(g => !g.inherited && (g.email || '').toLowerCase() === em)) { try { await store.revoke(g.id, item); } catch (e) { left++; } } } catch (e) { /* dossier inaccessible */ } }
+    S.access = null; S.paccess = null;
+    if (left) toast(`Accès à l'application retiré. ${left} droit(s) SharePoint n'ont pas pu être retirés : seuls les propriétaires du dossier le peuvent.`, true);
+  }, x.nom + ' n\'a plus accès'); },
   validerTask: el => validerTask(el.dataset.k, el.dataset.t),
   renvoyerTask: el => renvoyerTask(el.dataset.k, el.dataset.t),
   addMenu: () => addMenu(),
@@ -2141,6 +2182,7 @@ document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.chg === 'toggleTask') toggleTask(el.dataset.k, el.dataset.t, el.checked);
   if (el.id === 'calauto') { if (el.checked) syncCal(false); else { try { localStorage.removeItem(CAL_KEY()); } catch (err) { /* rien */ } toast('Mise à jour automatique désactivée'); } }
+  if (el.dataset.chg === 'setAcces') { act(() => mutateAnn(a => { a.personnes.find(z => z.id === el.dataset.id).acces = el.value; }), 'Accès modifié'); return; }
   if (el.dataset.chg === 'setRole') act(async () => { try { await store.setRole(el.dataset.id, el.value); } catch (e) { if (e.code === 403) throw { msg: 'Seuls les propriétaires du dossier SharePoint peuvent modifier les accès.' }; throw e; } S.access = null; }, 'Droit modifié');
   if (el.classList.contains('fsel')) { S.filt[el.dataset.f] = el.value; render(); }
   if (el.id === 'cadate') act(() => mutateAnn(a => { a.reglages.prochainCA = el.value; }), 'Date du CA enregistrée');
@@ -2183,7 +2225,7 @@ setInterval(async () => {
   try {
     const list = await store.listProjects(S.ann.index);
     let changed = false;
-    list.forEach(p => { const c = S.projects.get(p.key); if (!c || c.etag !== p.etag) { S.projects.set(p.key, p); changed = true; } });
+    list.filter(canSee).forEach(p => { const c = S.projects.get(p.key); if (!c || c.etag !== p.etag) { S.projects.set(p.key, p); changed = true; } });
     if (changed) render();
   } catch (e) { /* hors ligne */ }
 }, 90000);
@@ -2321,6 +2363,10 @@ setInterval(checkUpdate, 300000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 
 /* ---------- Démarrage ---------- */
+function pendingScreen(ok) {
+  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Accès en attente d'approbation</h1><p class="muted" style="font-size:15px">${ok ? `Bonjour ${esc(S.user.nom)}, votre demande d'accès au suivi des projets a bien été transmise. Un administrateur doit l'approuver : vous pourrez ensuite vous connecter.` : `Bonjour ${esc(S.user.nom)}, votre compte n'a pas accès au suivi des projets. Demandez l'accès au président de l'association.`}</p><button class="btn" id="lo">Se déconnecter</button></div></div></div>`;
+  document.getElementById('lo').onclick = () => store.logout();
+}
 async function start() {
   S.route = parseRoute();
   checkUpdate();
@@ -2328,6 +2374,7 @@ async function start() {
     S.user = await store.init();
     if (!S.user) { loginScreen(); return; }
     await loadAll();
+    if (S.pending) return;
     if (S.route.name === 'projet') { enterProject(S.route.key); refreshProject(S.route.key); }
     render();
     scheduleRecap(); backupIfNeeded(); autoSync();
