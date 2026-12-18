@@ -247,6 +247,8 @@ table.t tr.click:hover td{background:#F9FAFB}
 .mgb{position:relative;height:24px}
 .mgb .gl{position:absolute;top:0;bottom:0;border-left:1px solid #EEF0F3}
 .mgb .gt{position:absolute;top:-2px;bottom:-2px;border-left:2px solid #F04438;z-index:1}
+.mgb .jd{position:absolute;top:5px;width:12px;height:12px;margin-left:-6px;transform:rotate(45deg);background:#B42318;border:2px solid #fff;box-sizing:border-box;z-index:2}
+.gantt .ms.msl{z-index:3;font-weight:700;color:#101828}
 .mgb .bar{position:absolute;top:6px;height:12px;border-radius:4px}
 /* Compartiment ouvert */
 body:has(.cmp-ovl){overflow:hidden}

@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 25;
+const APP_VERSION = 26;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -760,7 +760,7 @@ function lotForm(key, lot) {
 function jalonForm(key, j) {
   openForm({
     title: j ? 'Modifier le jalon' : 'Nouveau jalon',
-    fields: [{ n: 'nom', l: 'Jalon', req: true, full: true }, { n: 'date', l: 'Date', t: 'date', req: true }],
+    fields: [{ n: 'nom', l: 'Jalon', req: true, full: true }, { n: 'date', l: 'Date', t: 'date', req: true }, { n: 'lotId', l: 'Phase', t: 'select', html: opts([['', 'Aucune (jalon du projet)'], ...((S.projects.get(key).data.lots) || []).map(l => [l.id, l.nom])], j ? j.lotId : (S.jalonLot || '')) }],
     values: j || {},
     onSubmit: v => act(() => mutateProject(key, x => { x.jalons = x.jalons || []; if (j) Object.assign(x.jalons.find(y => y.id === j.id), v); else x.jalons.push(Object.assign({ id: uid() }, v)); }, `a enregistré le jalon « ${v.nom} »`)),
     onDelete: j ? () => act(() => mutateProject(key, x => { x.jalons = x.jalons.filter(y => y.id !== j.id); }, `a supprimé le jalon « ${j.nom} »`)) : null
@@ -1028,7 +1028,7 @@ function frise(d, compact) {
   const f = phases(d);
   if (!f.lots.length) return '';
   return `<div class="frise${compact ? ' cp' : ''}">${f.lots.map(l => { const st = f.done.has(l.id) ? 'done' : l.id === f.cur ? 'cur' : 'todo'; const [a, b] = f.LR[l.id];
-    return `<div class="fz ${st}" title="${esc(l.nom)}${a ? ' : ' + fmtD(a) + ' → ' + fmtD(b) : ''}"><i></i><b>${st === 'done' ? '✓ ' : ''}${esc(l.nom)}</b>${compact || !a ? '' : `<small>${fmtDs(a)} → ${fmtDs(b)}</small>`}</div>`; }).join('')}</div>`;
+    return `<div class="fz ${st}" title="${esc(l.nom)}${a ? ' : ' + fmtD(a) + ' → ' + fmtD(b) : ''}"><i></i><b>${st === 'done' ? '✓ ' : ''}${esc(l.nom)}</b>${compact || !a ? '' : `<small>${fmtDs(a)}${b ? ' → ' + fmtDs(b) : ''}${(() => { const nj = (d.jalons || []).filter(j => j.lotId === l.id).length; return nj ? ` · ◆ ${nj}` : ''; })()}</small>`}</div>`; }).join('')}</div>`;
 }
 
 /* ---------- Vues ---------- */
@@ -1060,7 +1060,7 @@ function agendaItems(from, to, f = 'tout') {
     const d = p.data, col = (POLES[d.pole] || POLES.Direction)[0];
     if (f === 'tout' || f === 'reunions') (d.reunions || []).forEach(r => { if (r.date >= from && r.date <= to) out.push({ k: 'r', date: r.date, h: r.heure || '', t: r.titre || r.type, sub: [r.heure ? r.heure.replace(':', ' h ') : '', r.lieu, d.nom].filter(Boolean).join(' · '), col, href: `#/projet/${p.key}/reunions/${r.id}` }); });
     if (f === 'tout' || f === 'jalons') {
-      (d.jalons || []).forEach(j => { if (j.date >= from && j.date <= to) out.push({ k: 'j', date: j.date, t: j.nom, sub: 'Jalon · ' + d.nom, col, href: `#/projet/${p.key}/planning` }); });
+      (d.jalons || []).forEach(j => { const ph = (d.lots || []).find(l => l.id === j.lotId); if (j.date >= from && j.date <= to) out.push({ k: 'j', date: j.date, t: j.nom, sub: 'Jalon · ' + (ph ? ph.nom + ' · ' : '') + d.nom, col, href: `#/projet/${p.key}/planning` }); });
       if (d.cible && d.cible >= from && d.cible <= to) out.push({ k: 'j', date: d.cible, t: d.libelleCible ? 'Échéance : ' + d.nom : 'Date cible', sub: d.nom, col, href: `#/projet/${p.key}` });
     }
     if (f === 'tout' || f === 'mes') tasksOf(d).forEach(t => { const e = tEnd(t); if (t.respId === S.meId && t.statut !== 'termine' && e && e >= from && e <= to) out.push({ k: 't', date: e, t: t.titre, sub: 'Échéance · ' + d.nom, col, a: `data-a="editTask" data-k="${p.key}" data-t="${t.id}"`, late: isLate(t) }); });
@@ -1474,17 +1474,18 @@ function tPlanning(p) {
     if (l) {
       const dn = ts.filter(x => x.statut === 'termine').length, [a, b] = lotRange(d, l);
       const inner = a && b ? `<span class="gb${ro ? '' : ' drag'}" ${ro ? '' : `data-lot="${l.id}" data-total="${total}"`} data-a="editLot" data-id="${l.id}" style="left:${pos(a)}%;width:${Math.max(1.5, pos(addDays(b, 1)) - pos(a))}%;background:${col}" title="${esc(l.nom)} : ${fmtD(a)} → ${fmtD(b)}">${fmtDs(a)} → ${fmtDs(b)} · ${dn}/${ts.length}</span>` : '';
-      head = `<div class="lab ph" ${ro ? '' : `data-a="editLot" data-id="${l.id}" style="cursor:pointer"`}>${esc(l.nom)}</div>${lane(inner)}`;
+      const jl = (d.jalons || []).filter(j => j.lotId === l.id).map(j => `<span class="ms msl" ${ro ? '' : `data-a="editJalon" data-id="${j.id}"`} style="${ro ? '' : 'cursor:pointer;'}left:${pos(j.date)}%;${pos(j.date) > 70 ? 'transform:translateX(calc(-100% + 11px));flex-direction:row-reverse;' : ''}" title="${esc(j.nom)} · ${fmtD(j.date)}"><i></i>${esc(j.nom)}</span>`).join('');
+      head = `<div class="lab ph" ${ro ? '' : `data-a="editLot" data-id="${l.id}" style="cursor:pointer"`}>${esc(l.nom)}</div>${lane(inner + jl)}`;
     } else head = `<div class="lab ph">Sans phase</div>${lane('')}`;
     const sorted = ts.slice().sort((x, y) => (x.debut || x.echeance || '9').localeCompare(y.debut || y.echeance || '9'));
     return head + sorted.map(trow).join('');
   }).join('');
-  const ms = (d.jalons || []).map(j => `<span class="ms" ${ro ? '' : `data-a="editJalon" data-id="${j.id}"`} style="${ro ? '' : 'cursor:pointer;'}left:${pos(j.date)}%"><i></i>${esc(j.nom)} ${fmtDs(j.date)}</span>`).join('');
-  const cible = d.cible ? `<span class="ms" style="left:${pos(d.cible)}%"><i style="background:#B42318"></i>${esc(d.libelleCible ? 'Cible' : 'Date cible')} ${fmtDs(d.cible)}</span>` : '';
+  const ms = (d.jalons || []).filter(j => !j.lotId || !(d.lots || []).some(l => l.id === j.lotId)).map(j => `<span class="ms" ${ro ? '' : `data-a="editJalon" data-id="${j.id}"`} style="${ro ? '' : 'cursor:pointer;'}left:${pos(j.date)}%;${pos(j.date) > 70 ? 'transform:translateX(calc(-100% + 11px));flex-direction:row-reverse;' : ''}"><i></i>${esc(j.nom)} ${fmtDs(j.date)}</span>`).join('');
+  const cible = d.cible ? `<span class="ms" style="left:${pos(d.cible)}%;${pos(d.cible) > 70 ? 'transform:translateX(calc(-100% + 11px));flex-direction:row-reverse;' : ''}"><i style="background:#B42318"></i>${esc(d.libelleCible ? 'Cible' : 'Date cible')} ${fmtDs(d.cible)}</span>` : '';
   const le = lastEnd(d), marge = d.cible && le ? days(le, d.cible) : null;
   return `<div class="hd"><b style="color:#1C1C68">${MOIS_L[start.getMonth()]} ${start.getFullYear()} → ${MOIS_L[(end.getMonth() + 11) % 12]} ${new Date(end - 1).getFullYear()}</b>${addBtns}</div>
   ${marge != null && marge < 8 ? `<div class="alertb" style="${marge < 0 ? 'background:#FDECEA;color:#B42318' : ''}">${ic('alert', 16)}${marge < 0 ? `La fin prévue (${fmtD(le)}) dépasse la date cible de ${-marge} jour${marge < -1 ? 's' : ''}.` : `Marge avant la date cible : ${marge} jour${marge > 1 ? 's' : ''}.`}</div>` : ''}
-  <div class="scroll"><div class="gantt"><div class="g gt" style="${tpl}"><div class="mh" style="padding-left:0">Phase / tâche</div><div class="mh mrow" style="grid-template-columns:repeat(${months.length},1fr)">${months.map(m => `<span>${MOIS[m.getMonth()]}${m.getMonth() === 0 || m === months[0] ? ' ' + m.getFullYear() : ''}</span>`).join('')}</div>${rows}${ms || cible ? `<div class="lab" style="color:#475467">Jalons</div>${lane(ms + cible)}` : ''}</div></div></div>
+  <div class="scroll"><div class="gantt"><div class="g gt" style="${tpl}"><div class="mh" style="padding-left:0">Phase / tâche</div><div class="mh mrow" style="grid-template-columns:repeat(${months.length},1fr)">${months.map(m => `<span>${MOIS[m.getMonth()]}${m.getMonth() === 0 || m === months[0] ? ' ' + m.getFullYear() : ''}</span>`).join('')}</div>${rows}${ms || cible ? `<div class="lab" style="color:#475467">Jalons du projet</div>${lane(ms + cible)}` : ''}</div></div></div>
   <p class="muted" style="margin:0;font-size:12.5px">Faites glisser une barre de tâche pour changer sa date de début, ou tirez son bord droit pour changer sa durée : les tâches qui en dépendent se décalent en cascade, après confirmation. Une phase se déplace avec toutes ses tâches. Le trait rouge marque aujourd'hui.</p>`;
 }
 
@@ -1717,7 +1718,7 @@ function tiles(p) {
     plan = `<div class="mg"><span></span><div class="mgm" style="grid-template-columns:repeat(${ms.length},1fr)">${ms.map(m => `<span>${MOIS[m.getMonth()]}</span>`).join('')}</div></div>` + shown.map(l => {
       const ts = T.filter(t => t.lotId === l.id), dn = ts.filter(t => t.statut === 'termine').length, [la, lb] = LR[l.id], cur = la <= today() && lb >= today();
       const c = ts.length && dn === ts.length ? '#067647' : cur ? '#1C1C68' : '#98A2B3';
-      return `<div class="mg"><span class="mgl${cur ? ' cur' : ''}">${esc(l.nom)}</span><div class="mgb">${grid}<span class="bar" style="left:${pos(la)}%;width:${Math.max(1.5, pos(addDays(lb, 1)) - pos(la))}%;background:${c}"></span></div></div>`;
+      return `<div class="mg"><span class="mgl${cur ? ' cur' : ''}">${esc(l.nom)}</span><div class="mgb">${grid}<span class="bar" style="left:${pos(la)}%;width:${Math.max(1.5, pos(addDays(lb, 1)) - pos(la))}%;background:${c}"></span>${(d.jalons || []).filter(j => j.lotId === l.id && j.date).map(j => `<span class="jd" style="left:${pos(j.date)}%" title="${esc(j.nom)} · ${fmtD(j.date)}"></span>`).join('')}</div></div>`;
     }).join('') + (lots.length > shown.length ? `<span class="muted" style="font-size:12px">et ${lots.length - shown.length} autres phases</span>` : '');
   } else plan = `<span class="muted" style="font-size:13px">Ajoutez des phases et donnez une date de début et une durée aux tâches : le rétroplanning se construit tout seul.</span>`;
   const le = lastEnd(d), marge = d.cible && le ? days(le, d.cible) : null;
