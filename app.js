@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 29;
+const APP_VERSION = 30;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -120,6 +120,7 @@ const DemoStore = {
     const db = this.db(); if (db.annuaire && etag && db.annuaire.etag !== etag) throw { code: 412 };
     const ne = 'a' + uid(); db.annuaire = { data, etag: ne }; this.put(db); return ne;
   },
+  async readCom() { return null; },
   async listDocs(key) { return (this.db().docs[key] || []).map(d => Object.assign({ webUrl: '' }, d)); },
   async uploadDoc(key, sub, file) {
     const db = this.db(); (db.docs[key] = db.docs[key] || []).push({ name: file.name, dossier: sub, size: file.size, date: new Date().toISOString() }); this.put(db);
@@ -219,6 +220,8 @@ const GraphStore = {
   login() { return this.app.loginRedirect({ scopes: SCOPES }); },
   logout() { return this.app.logoutRedirect({ account: this.account }); },
   enc(p) { return p.split('/').map(x => encodeURIComponent(x).replace(/'/g, '%27')).join('/'); },
+  // Campagnes de l'application communication (même bibliothèque SharePoint), en lecture seule
+  async readCom() { if (!CFG.comDossier) return null; const t = await this.token(); const r = await fetch(G + `/drives/${this.driveId}/root:/${this.enc(CFG.comDossier + '/communication.json')}:/content`, { headers: { Authorization: 'Bearer ' + t } }); if (!r.ok) throw { code: r.status }; return r.json(); },
   async resolveFolder() {
     const url = (CFG.dossierUrl || '').trim();
     if (!url) throw { code: 'config', msg: 'L\'adresse du dossier SharePoint (dossierUrl) n\'est pas renseignée dans config.js.' };
@@ -1744,11 +1747,28 @@ function volet(id, title, icon, summary, body) {
   </section>`;
 }
 
-const CMP = [['planning', 'Phases et rétroplanning', 'layers'], ['taches', 'Tâches', 'check'], ['reunions', 'Réunions', 'cal'], ['documents', 'Documents', 'folder'], ['equipe', 'Équipe', 'users'], ['finances', 'Finances', 'file'], ['partenaires', 'Partenaires', 'users'], ['synthese', 'Point pour le CA', 'grid'], ['historique', 'Historique', 'clock']];
+const CMP = [['planning', 'Phases et rétroplanning', 'layers'], ['taches', 'Tâches', 'check'], ['reunions', 'Réunions', 'cal'], ['documents', 'Documents', 'folder'], ['equipe', 'Équipe', 'users'], ['finances', 'Finances', 'file'], ['partenaires', 'Partenaires', 'users'], ['communication', 'Communication', 'mail'], ['synthese', 'Point pour le CA', 'grid'], ['historique', 'Historique', 'clock']];
 const CMP_ALIAS = { bord: '', point: 'synthese' };
 const mini = (a, b = '', c = '') => `<div class="mli"><span class="t">${a}</span>${b}<span class="d">${c}</span></div>`;
 const pill = (l, c, bg) => `<span class="pill" style="color:${c};background:${bg}">${l}</span>`;
 const SPILL = { afaire: ['À faire', '#475467', '#F2F4F7'], encours: ['En cours', '#1D4ED8', '#E6EEFC'], attente: ['En attente', '#93370D', '#FEF3DC'], avalider: ['À valider', '#B54708', '#FEF0E1'], termine: ['Terminée', '#067647', '#E3F4EA'] };
+function loadCom() {
+  if (S.com !== undefined || S.comLoading) return;
+  S.comLoading = true;
+  store.readCom().then(d => { S.com = d ? { campagnes: d.campagnes || [], publications: d.publications || [] } : null; }, e => { S.com = { err: e && e.code }; }).finally(() => { S.comLoading = false; if (S.route.name === 'projet') render(); });
+}
+const comCamps = key => ((S.com && S.com.campagnes) || []).filter(c => c.projet && c.projet.id === key);
+function comList(p, full) {
+  if (S.com === undefined) { loadCom(); return '<span class="muted" style="font-size:13px">Chargement…</span>'; }
+  if (S.com && S.com.err) return `<span class="muted" style="font-size:13px">${S.com.err === 403 || S.com.err === 404 ? 'Vous n\'avez pas accès au dossier de l\'application communication.' : 'Campagnes indisponibles pour le moment.'}</span>`;
+  const cs = comCamps(p.key);
+  if (!cs.length) return `<span class="muted" style="font-size:13px">Aucune campagne de communication liée. Rattachez-la depuis la campagne, dans l'application communication.</span>`;
+  const pubs = S.com.publications || [];
+  return cs.map(c => { const ps = pubs.filter(x => x.campagne === c.id); const parues = ps.filter(x => x.statut === 'pub').length, avenir = ps.filter(x => ['prog', 'valid', 'redac', 'idee', 'revoir'].includes(x.statut)).length;
+    const url = (CFG.comUrl || '') + '#/campagne/' + encodeURIComponent(c.id);
+    return full ? `<div class="card" style="gap:6px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><b style="font-size:15px">${esc(c.nom)}</b><a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener">Ouvrir</a></div><span class="muted" style="font-size:13px">${c.debut ? fmtD(c.debut) : ''}${c.fin ? ' → ' + fmtD(c.fin) : ''}${c.public ? ' · ' + esc(c.public) : ''}</span><span style="font-size:13.5px">${parues} publication${parues > 1 ? 's' : ''} parue${parues > 1 ? 's' : ''} · ${avenir} en préparation${c.budget ? ' · budget ' + eur(c.budget) : ''}</span>${(c.objectifs || []).map(o => `<span style="font-size:13px">${esc(o.libelle)} : <b>${+o.actuel || 0} / ${+o.cible || 0}</b></span>`).join('')}</div>`
+      : `<div class="mli"><span class="t">${esc(c.nom)}</span><span class="d">${parues} parue${parues > 1 ? 's' : ''} · ${avenir} à venir</span></div>`; }).join('');
+}
 function tile(p, id, title, icon, count, body, opts = {}) {
   return `<a class="tile${opts.wide ? ' wide' : ''}${opts.accent ? ' acc' : ''}" href="#/projet/${p.key}/${id}" style="${opts.accent ? '--acc:' + opts.accent : ''}"><div class="thd"><span class="vic">${ic(icon, 16)}</span><b>${title}</b>${count !== '' ? `<span class="zc">${count}</span>` : ''}<span class="open">${opts.foot || 'Ouvrir'}${ic('arrow', 13)}</span></div><div class="tbd">${body}</div>${opts.key ? `<div class="tkey"><b>${opts.key[0]}</b><span>${opts.key[1]}</span>${opts.key[2] ? `<em>${opts.key[2]}</em>` : ''}</div>` : ''}</a>`;
 }
@@ -1805,6 +1825,7 @@ function tiles(p) {
     ${tile(p, 'equipe', 'Équipe', 'users', ids.length, eq, { key: [String(ids.length), 'personne' + (ids.length > 1 ? 's' : '')] })}
     ${tile(p, 'planning', 'Rétroplanning', 'layers', lots.length ? `${lots.filter(l => { const ts = T.filter(t => t.lotId === l.id); return ts.length && ts.every(t => t.statut === 'termine'); }).length} / ${lots.length}` : '', (curLot ? `<span style="font-size:13px"><b>Phase en cours : ${esc(curLot.nom)}</b> · ${fmtDs(LR[curLot.id][0])} → ${fmtDs(LR[curLot.id][1])}</span>` : '') + plan, { wide: true, key: [curLot ? esc(curLot.nom) : lots.length + ' phases', curLot ? fmtDs(LR[curLot.id][0]) + ' → ' + fmtDs(LR[curLot.id][1]) : 'rétroplanning', marge != null && marge < 8 ? (marge < 0 ? `fin prévue ${-marge} j après la cible` : `marge ${marge} j`) : ''] })}
     ${tile(p, 'finances', 'Finances', 'file', ok ? eur(ok) : F.length, fin, { key: [eur(ok), vis ? 'sur ' + eur(vis) + ' visés' : 'obtenus'] })}
+    ${CFG.comDossier || DEMO ? tile(p, 'communication', 'Communication', 'mail', S.com && !S.com.err ? comCamps(p.key).length : '', comList(p), { key: [S.com && !S.com.err ? String(comCamps(p.key).length) : '…', 'campagne' + (comCamps(p.key).length > 1 ? 's' : '') + ' liée' + (comCamps(p.key).length > 1 ? 's' : '')] }) : ''}
     ${tile(p, 'synthese', 'Point pour le CA', 'grid', '', ca, { foot: 'Préparer', key: [d.faitsMarquants || d.pointsAttention ? 'À jour' : 'À rédiger', METEO[d.meteo || 'ok'][0]] })}
   </div>`;
 }
@@ -1820,6 +1841,7 @@ function cmpBody(p, id) {
     if (id === 'finances') return tFinances(p);
     if (id === 'partenaires') return tPartenaires(p);
     if (id === 'synthese') return tSynthese(p);
+    if (id === 'communication') return `<div style="display:flex;flex-direction:column;gap:12px">${comList(p, true)}</div>`;
     if (id === 'historique') return `<div style="display:flex;flex-direction:column;gap:12px">${histList(d, 200)}</div>`;
     return '';
   } finally { S.inCmp = false; }
