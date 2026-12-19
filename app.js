@@ -8,7 +8,7 @@ const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
 const LOCK_MIN = 10;
-const APP_VERSION = 30;
+const APP_VERSION = 31;
 
 /* ---------- Référentiels ---------- */
 const POLES = {
@@ -421,7 +421,7 @@ async function loadAll() {
       a.personnes = a.personnes.filter(x => (CFG.admins || []).map(y => y.toLowerCase()).includes((x.email || '').toLowerCase()) || inTeam(x.id) || x.statut || x.fonction);
       a.personnes.forEach(x => { if ((CFG.admins || []).map(y => y.toLowerCase()).includes((x.email || '').toLowerCase())) x.acces = 'admin'; else if (inTeam(x.id)) x.acces = 'membre'; });
       a.reglages.accesInit = new Date().toISOString(); a.demandesAcces = a.demandesAcces || [];
-    });
+    }, { allowBulk: true });
   }
   let me = persons().find(p => (p.email || '').toLowerCase() === S.user.email);
   if (bootAdmin && (!me || me.acces !== 'admin')) { await mutateAnn(a => { const x = a.personnes.find(y => (y.email || '').toLowerCase() === S.user.email); if (x) x.acces = 'admin'; else a.personnes.push({ id: uid(), nom: S.user.nom, email: S.user.email, statut: '', fonction: '', acces: 'admin' }); }); me = persons().find(p => (p.email || '').toLowerCase() === S.user.email); }
@@ -430,6 +430,7 @@ async function loadAll() {
   S.meId = me.id;
   // Un membre ne voit que les projets où il est pilote ou dans l'équipe
   for (const [k, p] of [...S.projects]) if (!canSee(p)) S.projects.delete(k);
+  S.guardIssues = isAdm() ? GUARD.scan(S.ann).concat(...[...S.projects.values()].map(p => GUARD.scan(p.data, 20).map(g => Object.assign(g, { path: (p.data.ref || p.data.nom || '') + ' › ' + g.path })))).slice(0, 80) : [];
   if (store.listed && list.some(p => !S.ann.index.includes(p.key))) {
     try { await mutateAnn(a => { a.index = [...new Set([...(a.index || []), ...list.map(p => p.key)])]; }); } catch (e) { /* lecture seule */ }
   }
@@ -446,11 +447,18 @@ async function requestAccess() {
   S.projects = new Map(); S.ann = { personnes: [], reglages: {} };
   pendingScreen(ok);
 }
-async function mutateAnn(fn) {
+// Garde de sécurité : contrôle ce qui change avant chaque enregistrement
+const bootAdm = () => DEMO || (!!S.user && (CFG.admins || []).map(x => x.toLowerCase()).includes(S.user.email));
+function guardCheck(before, after, opts = {}) {
+  const g = GUARD.checkSave(before, after, Object.assign({}, opts, opts.roles ? { roles: Object.assign({ canChange: isAdm() || bootAdm() }, opts.roles) } : {}));
+  if (g) { console.warn('[sécurité]', g); throw { code: 'guard', msg: g }; }
+}
+async function mutateAnn(fn, opts = {}) {
   for (let i = 0; i < 4; i++) {
     if (i > 0) { const a = await store.getAnnuaire(); S.ann = a.data || { personnes: [], reglages: {} }; S.annEtag = a.etag; }
     const d = clone(S.ann); d.personnes = d.personnes || []; d.reglages = d.reglages || {};
     fn(d);
+    guardCheck(S.ann, d, Object.assign({ roles: { list: x => x && x.personnes, key: 'acces' } }, opts));
     try { S.annEtag = await store.saveAnnuaire(d, S.annEtag); S.ann = d; return; }
     catch (e) { if (e.code !== 412) throw e; }
   }
@@ -472,6 +480,7 @@ async function mutateProject(key, fn, action, opts = {}) {
       d.historique = d.historique.slice(0, 200);
       d.majLe = new Date().toISOString(); d.majPar = S.user.nom;
     }
+    guardCheck(cur.data, d, { allowBulk: opts.allowBulk });
     try { const etag = await store.saveProject(key, d, cur.etag); S.projects.set(key, { key, data: d, etag }); if (action) scheduleRecap(); return d; }
     catch (e) { if (e.code !== 412) throw e; }
   }
@@ -1023,6 +1032,8 @@ async function loadDocs(key) {
 }
 
 /* ---------- Coquille ---------- */
+// Bandeau de sécurité (administrateurs) : éléments suspects repérés au chargement
+const guardBar = () => isAdm() && !DEMO && (S.guardIssues || []).length ? `<div class="gbar">${ic('alert', 16)}<span><b>${S.guardIssues.length} élément${S.guardIssues.length > 1 ? 's' : ''} suspect${S.guardIssues.length > 1 ? 's' : ''}</b> dans les données. Ils ne sont pas exécutés ; vérifiez-les.</span><button class="btn sm" data-a="guardShow">Voir</button></div>` : '';
 function shell(content, crumb) {
   const r = S.route, n = r.name;
   const sec = ['home', 'mes-taches'].includes(n) ? 'home' : ['projets', 'projet', 'nouveau', 'taches', 'synthese'].includes(n) ? 'projets' : ['agenda', 'reunions'].includes(n) ? 'agenda' : ['personnes', 'personne'].includes(n) ? 'personnes' : '';
@@ -1049,7 +1060,7 @@ function shell(content, crumb) {
         ${isAdm() ? `<a href="#/parametres" class="btn only-m" aria-label="Paramètres" title="Paramètres" style="padding:0 10px">${ic('settings', 18)}</a>` : ''}${DEMO ? '' : `<button class="btn only-m" data-a="logout" aria-label="Se déconnecter" title="Se déconnecter" style="padding:0 10px">${ic('logout', 18)}</button>`}
       </div>
     </header>
-    <main class="content">${content}</main>
+    <main class="content">${guardBar()}${content}</main>
   </div>
 </div>
 <nav class="bottomnav" aria-label="Navigation">${nav.slice(0, 2).map(x => item(x, 22)).join('')}<button class="badd" data-a="addMenu" aria-label="Ajouter">${ic('plus', 26)}</button>${nav.slice(2).map(x => item(x, 22)).join('')}</nav>`;
@@ -1400,6 +1411,7 @@ async function createProject(form) {
     statut: 'actif', meteo: 'ok', faitsMarquants: '', pointsAttention: '', depensesEngagees: '', lots, taches: [], reunions: [], jalons: [], financements: [], partenaires: [],
     equipe: [], historique: [{ q: new Date().toISOString(), par: S.user.nom, action: 'a créé le projet' }], creeLe: today(), creePar: S.user.nom, verrou: null
   };
+  try { guardCheck(null, data); } catch (e) { toast(e.msg, true); return; }
   form.querySelector('button[type=submit]').disabled = true;
   try {
     const { key, etag } = await store.createProject(data);
@@ -1553,7 +1565,7 @@ function tReunions(p) {
   const acts = sel.actions || [];
   return `<div class="cols"><div class="r" style="flex:1 1 260px;max-width:320px">${side}</div><div class="l">
   <section class="card">
-    <div class="hd" style="align-items:flex-start"><div><span class="muted" style="font-size:12px;font-weight:700;text-transform:uppercase">${esc(sel.type)} · ${sel.date >= today() ? 'à venir' : 'passée'}</span><h2 style="font-size:21px;font-weight:800">${esc(sel.titre ? sel.titre + ' · ' : '')}${esc(fmtLong(sel.date))}${sel.heure ? ' · ' + esc(sel.heure.replace(':', ' h ')) : ''}</h2>${sel.lieu ? `<span class="muted">${/^https?:/.test(sel.lieu) ? `<a href="${esc(sel.lieu)}" target="_blank" rel="noopener">Lien de visio</a>` : esc(sel.lieu)}</span>` : ''}</div>
+    <div class="hd" style="align-items:flex-start"><div><span class="muted" style="font-size:12px;font-weight:700;text-transform:uppercase">${esc(sel.type)} · ${sel.date >= today() ? 'à venir' : 'passée'}</span><h2 style="font-size:21px;font-weight:800">${esc(sel.titre ? sel.titre + ' · ' : '')}${esc(fmtLong(sel.date))}${sel.heure ? ' · ' + esc(sel.heure.replace(':', ' h ')) : ''}</h2>${sel.lieu ? `<span class="muted">${/^https?:/.test(sel.lieu) ? `<a href="${esc(GUARD.safeHref(sel.lieu))}" target="_blank" rel="noopener">Lien de visio</a>` : esc(sel.lieu)}</span>` : ''}</div>
     ${ro ? '' : `<button class="btn sm" data-a="editReunion" data-id="${sel.id}">${ic('edit', 14)}Modifier</button>`}</div>
     <div><b style="color:#1C1C68">Participants</b><div class="chips" style="margin-top:8px">${(sel.participants || []).map(id => `<span class="chip" style="background:#EEF0F8;color:#1C1C68">${esc(pname(id))}</span>`).join('')}${sel.invites ? `<span class="chip" style="background:#F2F4F7;color:#344054">${esc(sel.invites)}</span>` : ''}${!(sel.participants || []).length && !sel.invites ? '<span class="muted">Non renseignés</span>' : ''}</div></div>
     <div><b style="color:#1C1C68">Ordre du jour</b>${(sel.odj || []).length ? `<ol style="margin:8px 0 0;padding-left:20px;line-height:1.8">${sel.odj.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : '<p class="muted" style="margin:6px 0 0">Non renseigné.</p>'}</div>
@@ -2035,6 +2047,7 @@ function render() {
 const K = () => S.route.key;
 const P = () => S.projects.get(K());
 const A = {
+  guardShow: () => openForm({ title: 'Éléments suspects', submit: 'Fermer', fields: [{ n: 'x', t: 'info', html: `<p class="muted" style="margin:0 0 10px;font-size:13px">Ces textes ont été repérés par la garde de sécurité au chargement. Ils sont affichés sans être exécutés. Corrigez-les ou supprimez l'élément concerné ; si vous ne les reconnaissez pas, prévenez le président.</p>${(S.guardIssues || []).map(g => `<div class="kv" style="align-items:flex-start"><span style="font-size:12.5px">${esc(g.path)}</span><b style="font-weight:600;font-size:13px">${esc(g.reason)}<br><span class="muted" style="font-weight:400">« ${esc(g.extrait)} »</span></b></div>`).join('')}` }], onSubmit: () => {} }),
   logout: () => { if (confirm('Se déconnecter de l\'application ?')) store.logout(); },
   resetDemo: () => { if (confirm('Effacer toutes les données de démonstration de ce navigateur ?')) { localStorage.removeItem(DemoStore.KEY); location.hash = '#/'; location.reload(); } },
   fpole: el => { S.filt.pole = el.dataset.v; render(); },
@@ -2395,7 +2408,8 @@ async function start() {
   checkUpdate();
   try {
     S.user = await store.init();
-    if (!S.user) { loginScreen(); return; }
+    if (!S.user) { loginScreen(sessionStorage.getItem('assdca_idle') ? 'Vous avez été déconnecté après 30 minutes d\'inactivité.' : undefined); sessionStorage.removeItem('assdca_idle'); return; }
+    if (!DEMO) GUARD.idle(30, () => { try { sessionStorage.setItem('assdca_idle', '1'); } catch (e) { /* rien */ } store.logout(); });
     await loadAll();
     if (S.pending) return;
     if (S.route.name === 'projet') { enterProject(S.route.key); refreshProject(S.route.key); }

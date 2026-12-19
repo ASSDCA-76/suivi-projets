@@ -558,3 +558,4 @@ body:has(.cmp-ovl){overflow:hidden}
   .pacts .sl{display:block;font-size:11px;font-weight:600}
   .pacts .lbl{display:none}
 }
+.gbar{display:flex;align-items:center;gap:10px;background:#FDECEA;color:#B42318;border:1px solid #F5C2BC;border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:13.5px}.gbar span{flex:1}.gbar .btn{flex:none}
